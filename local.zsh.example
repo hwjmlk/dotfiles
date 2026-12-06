@@ -1,0 +1,19 @@
+# ~/.config/zsh/local.zsh.example
+# 复制为 local.zsh 后填入真实值。local.zsh 已被 .gitignore 排除，绝不入库。
+#
+# 由 .zshenv 加载 —— 意味着每个 zsh 进程（含脚本、子进程）都能读到这里的变量。
+# 硬约束：不得产生任何输出（会破坏 p10k instant prompt 与管道语义），
+#         不得调用外部命令（.zshenv 每个进程都读，fork 会拖慢脚本）。
+
+# ── API Keys ──
+# export TAVILY_API_KEY='<FILL: https://app.tavily.com 的 API Keys>'
+# export OPENROUTER_API_KEY='<FILL: https://openrouter.ai/settings/keys>'
+
+# ── 额外 PATH ──
+# path=("$HOME/.cargo/bin" $path)
+
+# ── 实验性开关 ──
+# export USE_NEW_PLUGIN=1
+
+# ── 临时调试 ──
+# export DEBUG=1

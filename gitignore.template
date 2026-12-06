@@ -1,0 +1,147 @@
+# Git 忽略规则模板：由 ginit 辅助函数复制到新项目根目录，落名为 .gitignore。
+# 只在目标不存在时复制；已有 .gitignore 时 ginit 会直接使用并创建初始化提交。
+# 规则覆盖常见系统文件、IDE 配置、密钥、构建产物与各语言缓存；按项目需要增删。
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+Desktop.ini
+*~
+*.sw?
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+
+# IDE 与本地配置
+.idea/
+.fleet/
+.vs/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.zed/*
+!.zed/settings.json
+.history/
+*.iml
+*.ipr
+*.iws
+*.local
+
+# 环境变量与密钥
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+*.key
+*.pem
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+.ssh/
+
+# Java / JVM
+target/
+.gradle/
+*.class
+*.war
+*.ear
+.apt_generated/
+.apt_src/
+.classpath
+.project
+.factorypath
+.settings/
+dependency-reduced-pom.xml
+.flattened-pom.xml
+hs_err_pid*
+replay_pid*
+
+# 前端 / Node.js
+node_modules/
+.pnpm-store/
+.npm/
+.yarn/cache/
+.next/
+.nuxt/
+.output/
+.svelte-kit/
+.angular/
+.astro/
+.parcel-cache/
+.turbo/
+.nx/
+.vite/
+storybook-static/
+*.tsbuildinfo
+*.vue.js
+*.timestamp-*.mjs
+.eslintcache
+.stylelintcache
+
+# 通用构建产物
+dist/
+dist-ssr/
+build/
+out/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+.eggs/
+*.egg
+pip-wheel-metadata/
+.pdm-build/
+.tox/
+.nox/
+.pytest_cache/
+.hypothesis/
+.ipynb_checkpoints/
+.mypy_cache/
+.pytype/
+.ruff_cache/
+.rumdl_cache/
+.coverage
+.coverage.*
+htmlcov/
+docs/_build/
+celerybeat-schedule.*
+
+# 测试与覆盖率
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+blob-report/
+/cypress/videos/
+/cypress/screenshots/
+__screenshots__/
+
+# 日志、缓存与临时文件
+logs/
+*.log
+.cache/
+.cache-*/
+*.pid
+*.pid.lock
+*.tmp
+*.bak
+*.orig
+
+# AI 工具本地状态
+.claude/
+.codex/
+.workbuddy/
+.workbuddy-ai/
+.pi/
+.skills/
+.agents/
+skills-lock.json

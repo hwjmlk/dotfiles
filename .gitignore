@@ -1,0 +1,27 @@
+# 本仓库的忽略规则：只挡本机私有状态与工具缓存，不挡可提交的配置文件。
+# 由 Git 在 status / add / commit 时读取。
+# 存在意义：local.zsh 等用户私有配置与缓存不进版本库，团队共享的骨架保持干净。
+
+# ── 本机私有配置（密钥、额外 PATH、实验开关）──
+# 模板见 local.zsh.example。绝不要提交真实密钥。
+local.zsh
+
+# ── macOS 系统文件 ──
+.DS_Store
+
+# ── Agent 本地状态 ──
+.workbuddy/
+.workbuddy-ai/
+.pi/
+
+# ── Zsh 运行时状态与缓存 ──
+.zsh_history
+.zsh_sessions/
+.zcompdump*
+.zinit/
+**/*.zwc
+
+# ── Python 缓存 ──
+__pycache__/
+*.py[cod]
+.ruff_cache/

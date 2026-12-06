@@ -1,0 +1,18 @@
+# EditorConfig 配置：声明本仓库的缩进、编码与换行等基础风格。
+# 由 VS Code / Neovim / Helix 等内置 EditorConfig 支持的编辑器在打开文件时读取。
+# 存在意义：让贡献者用任意编辑器都得到一致的行尾与缩进，不靠个人自觉。
+root = true
+
+# ── 默认规则：所有文件 ──
+[*]
+charset             = utf-8
+indent_style        = space
+indent_size         = 2
+trim_trailing_whitespace = true
+insert_final_newline = true
+end_of_line         = lf
+
+# ── Markdown 例外 ──
+# 尾部空格在 Markdown 里可能是硬换行，自动裁剪会改变渲染结果。
+[*.md]
+trim_trailing_whitespace = false
