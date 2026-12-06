@@ -1,6 +1,6 @@
 # ~/.config/zsh/lib/core.zsh
-# 核心选项、历史、目录栈、基础键位
-# 由 .zshrc source（prompt.zsh 之后）
+# 核心选项、历史、目录栈、基础键位与 widget
+# 由 .zshrc source（instant prompt 之后）
 
 # ── 历史配置 ──
 : "${XDG_STATE_HOME:=$HOME/.local/state}"
@@ -46,3 +46,42 @@ bindkey '^[[F' end-of-line
 
 # Ctrl+X Ctrl+X：交换光标与标记
 bindkey '^X^X' exchange-point-and-mark
+
+# ── 历史搜索：Ctrl+P/Ctrl+N 前缀匹配 ──
+bindkey '^P' history-beginning-search-backward
+bindkey '^N' history-beginning-search-forward
+
+# ── Ctrl+X Ctrl+F：用 Television 选文件并打开 ──
+edit_file_widget() {
+  local file
+  file=$(command tv files) || return
+  [[ -n "$file" ]] && BUFFER="${EDITOR:-nvim} ${(q)file}" && zle accept-line
+}
+zle -N edit_file_widget
+bindkey '^X^F' edit_file_widget
+
+# ── Ctrl+X Ctrl+R：重新加载 zsh 配置 ──
+reload_zsh_widget() {
+  BUFFER="exec zsh -l"
+  zle accept-line
+}
+zle -N reload_zsh_widget
+bindkey '^X^R' reload_zsh_widget
+
+# ── Alt+Enter：在新行执行当前命令（保留当前行）──
+bindkey '^[^M' accept-and-hold
+
+# ── Ctrl+X Ctrl+C：复制当前命令到剪贴板 ──
+copy_cmd_widget() {
+  print -rn -- "$BUFFER" | pbcopy
+  zle -M "已复制到剪贴板：$BUFFER"
+}
+zle -N copy_cmd_widget
+bindkey '^X^C' copy_cmd_widget
+
+# ── Ctrl+X Ctrl+V：粘贴剪贴板 ──
+paste_cmd_widget() {
+  LBUFFER+=$(pbpaste)
+}
+zle -N paste_cmd_widget
+bindkey '^X^V' paste_cmd_widget

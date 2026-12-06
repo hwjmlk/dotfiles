@@ -1,11 +1,12 @@
 # ~/.config/zsh/lib/abbr.zsh
 # 全部「可展开命令缩写」的唯一来源。
-# 由 lib/plugins.zsh 的 zsh-abbr atload 回调加载（Turbo 延迟，wait'1'）。
+# 由 lib/plugins.zsh 的 zsh-abbr atload 回调加载（Turbo 延迟，wait'0'）。
 #
-# 归属约定（重构后）：
-#   · 能写成「命令 + 参数」并在命令位置输入的  → 一律放这里（abbr）
-#   · 含管道/引号/控制流/需要交互确认的        → 一律放 functions.zsh（函数）
-# 不要再在别处定义 alias —— 两者同名会导致「交互式走 abbr、脚本走 alias」的语义分叉。
+# 归属约定（按结构复杂度划分，而非按符号）：
+#   · 单行、无参数校验、无条件分支的（含管道/&& 无妨） → 一律放这里（abbr）
+#     理由：abbr 展开可见、回车前可改、完整命令进 history 可搜索。
+#   · 需要参数校验、循环、交互确认、case 分支、多行逻辑的 → 一律放 functions.zsh（函数）
+# 不要在别处定义 alias —— 两者同名会导致「交互式走 abbr、脚本走 alias」的语义分叉。
 #
 # 关于 ABBR_FORCE（由 lib/plugins.zsh 在加载本文件期间临时置 1）：
 #   zsh-abbr v6 的 _abbr:util_check_command 会拒绝与「已存在命令」同名的缩写，
@@ -30,7 +31,6 @@ abbr -S gcam='git commit --all --amend --no-edit'
 abbr -S gco='git checkout'
 abbr -S gcb='git checkout -b'
 abbr -S gs='git status --short --branch'
-abbr -S gst='git status --short --branch'
 abbr -S gss='git status'
 abbr -S gpl='git pull --ff-only'
 abbr -S gplr='git pull --rebase --autostash'
@@ -76,7 +76,7 @@ abbr -S v=nvim
 abbr -S vi=nvim
 abbr -S vim=nvim
 abbr -S vz='nvim "$ZDOTDIR/.zshrc"'
-abbr -S vf='nvim "$ZDOTDIR/functions.zsh"'
+abbr -S vfn='nvim "$ZDOTDIR/functions.zsh"'
 abbr -S va='nvim "$ZDOTDIR/lib/abbr.zsh"'
 abbr -S vl='nvim "$ZDOTDIR/local.zsh"'
 
@@ -128,7 +128,6 @@ abbr -S serve='python3 -m http.server'
 abbr -S json='python3 -m json.tool'
 abbr -S jsonl='python3 -m json.tool | bat -l json'
 abbr -S pg='lsof -iTCP -sTCP:LISTEN -n -P'
-abbr -S ports='netstat -tulpn 2>/dev/null | grep LISTEN'
 abbr -S myip='curl -s ifconfig.me && print -r'
 abbr -S httpdump='sudo tcpdump -i any -n -s 0 -w - | strings'
 
@@ -181,5 +180,5 @@ abbr -S dotfiles='git -C "$ZDOTDIR"'
 abbr -S tlrc='tldr'
 
 # ── 系统信息 ──
-abbr -S sysinfo='fastfetch || neofetch || screenfetch'
+abbr -S sysinfo='fastfetch'
 abbr -S cpuinfo='sysctl -n machdep.cpu.brand_string'

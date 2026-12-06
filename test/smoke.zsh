@@ -31,17 +31,19 @@ check "XDG 四个目录均已设置" '[[ -n $XDG_CONFIG_HOME && -n $XDG_DATA_HOM
 
 # ── 2. 关键文件存在 ──
 for f in .zshenv .zshrc .p10k.zsh functions.zsh gitignore.template \
-         lib/core.zsh lib/completion.zsh lib/keybindings.zsh lib/plugins.zsh \
-         lib/abbr.zsh lib/hooks.zsh lib/prompt.zsh \
-         lib/tools/zoxide.zsh lib/tools/tv.zsh lib/tools/lazygit.zsh lib/tools/zellij.zsh; do
+         lib/core.zsh lib/completion.zsh lib/plugins.zsh \
+         lib/abbr.zsh lib/hooks.zsh lib/tools.zsh lib/ysu-abbr.zsh; do
   check "文件存在：$f" "[[ -r \"\$ZDOTDIR/$f\" ]]"
 done
 check "已无 .zprofile（登录环境已并入 .zshenv）" '[[ ! -e "$ZDOTDIR/.zprofile" ]]'
 check "已无 aliases.zsh（已改名 functions.zsh）" '[[ ! -e "$ZDOTDIR/aliases.zsh" ]]'
+check "已无 lib/tools/ 目录（已合并为 lib/tools.zsh）" '[[ ! -d "$ZDOTDIR/lib/tools" ]]'
+check "已无 lib/prompt.zsh（已并入 .zshrc）" '[[ ! -e "$ZDOTDIR/lib/prompt.zsh" ]]'
+check "已无 lib/keybindings.zsh（已并入 lib/core.zsh）" '[[ ! -e "$ZDOTDIR/lib/keybindings.zsh" ]]'
 
 # ── 3. 全部 zsh 文件语法正确 ──
 for f in "$ZDOTDIR"/.zshenv "$ZDOTDIR"/.zshrc "$ZDOTDIR"/functions.zsh \
-         "$ZDOTDIR"/lib/*.zsh "$ZDOTDIR"/lib/tools/*.zsh; do
+         "$ZDOTDIR"/lib/*.zsh; do
   if ! zsh -n "$f" 2>/dev/null; then bad "语法错误：${f:t}"; fi
 done
 ok "全部 zsh 文件语法检查完成"
@@ -82,7 +84,7 @@ fi
 
 # ── 6. 关键函数已加载 ──
 source "$ZDOTDIR/functions.zsh"
-for fn in take y ginit gnew gprune-local gacp gfix vf bak extract compress psk pk zshrc meminfo diskinfo up; do
+for fn in take y ginit gnew gprune-local gacp gfix vf bak extract compress psk pk meminfo diskinfo up; do
   (( $+functions[$fn] )) || bad "缺少函数：$fn"
 done
 ok "functions.zsh 关键函数检查完成"
@@ -109,12 +111,12 @@ fi
 # 这里专门断言这几个「与系统命令同名」的缩写必须存在。
 # 注意键名经过 ${(qqq)} 引用，查找必须写成 ABBR[...${(qqq)n}]，直接写 ABBR[ls] 永远查不到。
 if (( $+commands[script] )); then
-  abbr_probe='local n miss=(); for n in ls cat cc gst; do [[ -n ${(Q)ABBR_REGULAR_SESSION_ABBREVIATIONS[${(qqq)n}]} ]] || miss+=($n); done; print -r -- "A|${#ABBR_REGULAR_SESSION_ABBREVIATIONS}|${miss:-NONE}"'
+  abbr_probe='local n miss=(); for n in ls cat cc gs vfn; do [[ -n ${(Q)ABBR_REGULAR_SESSION_ABBREVIATIONS[${(qqq)n}]} ]] || miss+=($n); done; print -r -- "A|${#ABBR_REGULAR_SESSION_ABBREVIATIONS}|${miss:-NONE}"'
   aout=$( { sleep 2; print -r -- "$abbr_probe"; sleep 0.6; print -r -- 'exit'; } \
     | script -q /dev/null env -i HOME="$HOME" PATH="/usr/bin:/bin" TERM=xterm-256color /bin/zsh -i 2>&1 \
     | tr -d '\r' | grep -oE 'A\|[0-9]+\|[A-Za-z ]*' | tail -1 )
   if [[ "$aout" == A\|*\|NONE ]]; then
-    ok "abbr 已注册且与系统命令同名的缩写（ls/cat/cc/gst）均生效 → $aout"
+    ok "abbr 已注册且与系统命令同名的缩写（ls/cat/cc）及关键缩写（gs/vfn）均生效 → $aout"
   elif [[ "$aout" == A\|* ]]; then
     bad "以下缩写被 zsh-abbr 丢弃（缺 ABBR_FORCE）→ $aout"
   else

@@ -1,10 +1,10 @@
 # ~/.config/zsh/functions.zsh
 # 个人函数集合。由 .zshrc 最后加载（优先级最高）。
 #
-# 归属约定（重构后）：
-#   · 能写成「命令 + 参数」并在命令位置输入的  → 一律放 lib/abbr.zsh（abbr）
-#   · 含管道/引号/控制流/需要交互确认的        → 一律放这里（函数）
-# 本文件不再定义任何 alias —— 与 abbr 同名会造成「交互式走 abbr、脚本走 alias」的语义分叉。
+# 归属约定（按结构复杂度划分）：
+#   · 单行、无参数校验、无条件分支的 → lib/abbr.zsh（abbr）
+#   · 需要参数校验、循环、交互确认、case 分支、多行逻辑的 → 这里（函数）
+# 本文件不定义任何 alias —— 与 abbr 同名会造成「交互式走 abbr、脚本走 alias」的语义分叉。
 
 # ── 目录操作 ──
 
@@ -98,7 +98,7 @@ extract() {
       *.tar.bz2)   tar xjf "$f" ;;
       *.tar.gz)    tar xzf "$f" ;;
       *.bz2)       bunzip2 "$f" ;;
-      *.rar)       unrar x "$f" ;;
+      *.rar)       7z x "$f" ;;
       *.gz)        gunzip "$f" ;;
       *.tar)       tar xf "$f" ;;
       *.tbz2)      tar xjf "$f" ;;
@@ -156,11 +156,7 @@ pk() {
   kill -9 $pid && print -r -- "已杀掉端口 $1 上的进程 $pid"
 }
 
-# ── 配置入口 ──
-
-zshrc() { "${EDITOR:-nvim}" "$ZDOTDIR/.zshrc"; }
-
-# ── 系统信息（含管道与引号，故为函数而非 abbr）──
+# ── 系统信息 ──
 
 meminfo() {
   vm_stat | perl -ne '/page size of (\d+)/ && $size=$1; /Pages (?:free|inactive|speculative):\s+(\d+)/ && $free+=$1; END { printf "空闲: %.1f GB\n", $free*$size/1024/1024/1024 }'

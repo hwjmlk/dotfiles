@@ -17,15 +17,13 @@ autoload -Uz _zinit
 zinit ice lucid nocompletions
 zinit light zsh-users/zsh-completions
 
-# carapace：通用补全引擎（支持 300+ 命令）
+# carapace：通用补全引擎（补全函数由 Homebrew 提供，经 .zshenv fpath）
 if (( $+commands[carapace] )); then
-  zinit ice lucid wait'0'
-  zinit light rsteube/carapace-bin
   zstyle ':completion:*' format $'\e[2;37m-- %d --\e[0m'
   zstyle ':completion:*:git:*' group-order 'main commands' 'alias commands' 'external commands'
 fi
 
-# fzf-tab 样式微调
+# fzf-tab 样式
 zstyle ':fzf-tab:*' switch-group ',' '.'
 zstyle ':fzf-tab:*' prefix ''
 zstyle ':fzf-tab:*' continuous-trigger '/'
@@ -45,9 +43,7 @@ if (( $+commands[carapace] )); then
   bindkey -M menuselect '^[^M' .accept-line 2>/dev/null
 fi
 
-# 额外命令补全（按需生成，且只在文件缺失时才生成）
-# carapace 存在时由它统一提供，无需逐个生成。
-# 曾无条件每次启动重跑 5 个进程并 wait 阻塞，已改为存在性守卫。
+# 额外命令补全（carapace 存在时由它统一提供，无需逐个生成）
 if (( ! $+commands[carapace] )); then
   for cmd in mise uv docker kubectl gh; do
     (( $+commands[$cmd] )) || continue

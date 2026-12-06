@@ -14,18 +14,16 @@
 │                  XDG / ZDOTDIR / PATH / fpath / EDITOR / 工具 XDG 落点 / local.zsh
 │                  硬约束：零外部命令、零输出、幂等
 ├── .zshrc         仅交互式 shell 读取
-│                  instant prompt → hooks → zinit → core → completion
-│                  → keybindings → plugins → tools → functions → p10k
+│                  instant prompt → zinit → hooks → core → completion
+│                  → plugins → tools → functions → p10k
 └── lib/
-    ├── core.zsh        选项、历史、目录栈、基础键位
+    ├── core.zsh        选项、历史、目录栈、全部键位与 widget
     ├── completion.zsh  补全系统（carapace、fzf-tab、zicompinit）
-    ├── keybindings.zsh 键位与 widget
     ├── plugins.zsh     zinit Turbo 插件
     ├── abbr.zsh        全部可展开缩写（唯一来源）
     ├── hooks.zsh       mise activate / direnv hook（外部命令，仅交互）
-    ├── prompt.zsh      p10k instant prompt + 插件前置变量
-    ├── functions.zsh   全部个人函数（不含任何 alias）
-    └── tools/          zoxide / tv / lazygit / zellij 集成
+    ├── ysu-abbr.zsh    YSU wrapper（让 YSU 检测 zsh-abbr 缩写）
+    └── tools.zsh       zoxide / tv / lazygit / zellij 集成
 ```
 
 ### 为什么不用 `.zprofile`
@@ -38,20 +36,20 @@ IDE 集成终端、子 shell、脚本全部会丢失这些变量 —— 而 `fpa
 这类缺陷从架构上消失。实测启动耗时也因此趋同（登录 216ms / 非登录 211ms）。
 
 需要外部命令的 `mise activate` 与 `direnv hook` 不能放 `.zshenv`（脚本每次启动都要读），
-放进 `lib/hooks.zsh` 由 `.zshrc` 加载。mise shims 已由 `.zshenv` 放进 PATH，
-所以脚本不依赖 hook 也能用到 mise 管理的运行时。
+放进 `lib/hooks.zsh` 由 `.zshrc` 经 zinit Turbo 延迟加载（首个 prompt 后执行）。
+mise shims 已由 `.zshenv` 放进 PATH，所以脚本不依赖 hook 也能用到 mise 管理的运行时。
 
 ## 启动链路
 
 ```text
 所有 zsh 进程：  .zshenv
 交互式 shell：   .zshenv → .zshrc
-                    ├─ lib/prompt.zsh    p10k instant prompt（必须最早，零前置输出）
-                    ├─ lib/hooks.zsh     mise activate + direnv hook
+                    ├─ instant prompt（p10k，必须最早，零前置输出）
                     ├─ zinit 引导
-                    ├─ lib/core.zsh → completion.zsh → keybindings.zsh
-                    ├─ lib/plugins.zsh   Turbo 延迟加载（首提示符后）
-                    ├─ lib/tools/*.zsh   各自按命令存在性守卫
+                    ├─ lib/hooks.zsh（Turbo wait'0'：mise + direnv）
+                    ├─ lib/core.zsh → completion.zsh
+                    ├─ lib/plugins.zsh（Turbo 延迟加载，首提示符后）
+                    ├─ lib/tools.zsh（各节按命令存在性守卫）
                     ├─ functions.zsh
                     └─ .p10k.zsh
 ```
@@ -60,8 +58,8 @@ IDE 集成终端、子 shell、脚本全部会丢失这些变量 —— 而 `fpa
 
 | 类型 | 位置 | 判据 |
 |---|---|---|
-| 可展开缩写 | `lib/abbr.zsh` | 能写成「命令 + 参数」并在命令位置输入 |
-| 函数 | `functions.zsh` | 含管道、引号、控制流，或需要交互确认 |
+| 可展开缩写 | `lib/abbr.zsh` | 单行、无参数校验、无条件分支（含管道/&& 无妨） |
+| 函数 | `functions.zsh` | 需要参数校验、循环、交互确认、case 分支、多行逻辑 |
 
 **不要在 `functions.zsh` 里定义 alias。** 同一个词同时存在 abbr 与 alias 时，
 交互式走 abbr 展开、脚本走 alias 展开，会造成静默的语义分叉。
@@ -80,16 +78,24 @@ IDE 集成终端、子 shell、脚本全部会丢失这些变量 —— 而 `fpa
 | `take <目录>...` | 创建全部目录并进入最后一级 |
 | `y [目录或查询]` | yazi；查询参数先走 zoxide，不改父 shell 目录 |
 | `vf` | 用 Television 选文件，Neovim 打开 |
+| `vfn` | 直接打开 `functions.zsh`（abbr） |
+| `vz` | 用 nvim 打开 `.zshrc`（abbr） |
 | `bak <file>` | 时间戳备份，冲突时追加序号 |
 | `ginit` | 无 `.gitignore` 时从模板生成，然后 `git init` + 首次提交 |
+| `gnew <分支名>` | 新建分支并推送 |
+| `gacp [msg]` | add all + commit + push |
+| `gfix` | 修复上次提交并强推 |
+| `gprune-local` | 删除已合并的本地分支 |
 | `up` | 依次更新 Homebrew、mise、uv、zinit、tldr；单步失败不中断 |
 | `psk <pattern>` | `pgrep -f` 匹配并结束进程，真终端下先确认 |
 | `pk <端口>` | 杀掉占用指定端口的进程 |
+| `extract` / `compress` | 解压 / 压缩 |
 | `zshdiag` | 输出 zinit report 与状态 |
+| `meminfo` / `diskinfo` / `cpuinfo` / `sysinfo` | 系统信息 |
 
-Git 缩写（`g`/`gs`/`gst`/`gco`/`gpl`/`gps` 等）、命令替代（`ls`→eza、`cat`→bat、
+Git 缩写（`g`/`gs`/`gss`/`gco`/`gpl`/`gps` 等）、命令替代（`ls`→eza、`cat`→bat、
 `grep`→rg、`find`→fd、`diff`→delta、`du`→dust、`top`→btop、`ps`→procs）
-全部在 `lib/abbr.zsh`。完整清单、键位与环境变量见 [QUICKREF.md](QUICKREF.md)。
+全部在 `lib/abbr.zsh`。
 
 ### 提示符
 
@@ -135,3 +141,102 @@ smoke 测试覆盖：文件与语法完整性、**三种 shell 的 PATH/fpath/ED
 mise hook 恰好注册一次、zoxide 只初始化一次、`Alt+1` 目录栈绑定、
 **与系统命令同名的缩写必须生效**（防 `ABBR_FORCE` 回归）。
 工具缺失只 WARN 不 FAIL —— 配置对这些工具都是条件加载的。
+
+## 缩写与命令替代速查
+
+### 命令替代（仅在对应工具存在时定义）
+
+| 原命令 | 替代 | 工具 |
+|---|---|---|
+| `ls` `ll` `la` `l` `lt` `tree` `lta` | 常用参数版 | eza |
+| `cat` `catn` `bhead` `btail` | `bat` 各风格 | bat |
+| `grep` | `rg --hidden --follow --glob "!.git"` | ripgrep |
+| `find` / `fd` | `fd` / `fd --hidden --follow --exclude .git` | fd |
+| `diff` | `delta` | delta |
+| `du` | `dust` | dust |
+| `top` | `btop` | btop |
+| `ps` | `procs` | procs |
+| `lg` / `lzd` | `lazygit` / `lazydocker` | 对应工具 |
+| `d` `dc` `dps` `dpsa` `dlog` `dexec` `dprune` `dimg` | docker 系列 | docker |
+| `zj` `zja` `zjr` `zjs` `zjd` | zellij 系列 | zellij |
+| `mi` `mil` `miu` `mii` `mir` `mie` | mise 系列 | mise |
+| `uvs` `uvr` `uva` `uvrm` `uvi` `uvt` `uvtl` `uvtr` | uv 系列 | uv |
+
+### Git 缩写
+
+`g` `ga` `gaa` `gap` `gc` `gcm` `gca` `gcam` `gco` `gcb` `gs` `gss`
+`gpl` `gplr` `gps` `gpsf` `gpsu` `gl` `glg` `glga` `gd` `gds` `gdt` `gbr` `gbrd` `gbrD`
+`grh` `grs` `grm` `gsta` `gstaa` `gstl` `gstp` `gstd` `gclean` `gprune` `gfetch` `gsync`
+
+> `gs` 是 `git status --short --branch`；完整版用 `gss`。
+
+## 键位速查
+
+| 键位 | 功能 | 来源 |
+|---|---|---|
+| `Tab` | 补全菜单（底部搜索框 + 预览） | fzf-tab |
+| `Ctrl+P` / `Ctrl+N` | 历史前缀搜索 | core.zsh |
+| `Ctrl+R` | 交互式历史搜索 | Television |
+| `Ctrl+T` | 智能路径补全 | Television |
+| `Alt+C` | zoxide 目录跳转（fzf 选择） | tools.zsh |
+| `Alt+1` ~ `Alt+9` | **跳到目录栈第 N 项** | core.zsh |
+| `Ctrl+X Ctrl+E` | 用 `$VISUAL`/`$EDITOR` 编辑当前命令行 | 原生 `edit-command-line` |
+| `Ctrl+X Ctrl+F` | 用 Television 选文件并打开 | core.zsh |
+| `Ctrl+X Ctrl+R` | 重载 zsh 配置 | core.zsh |
+| `Ctrl+X Ctrl+C` / `Ctrl+X Ctrl+V` | 复制 / 粘贴当前命令 | core.zsh |
+| `Ctrl+X Ctrl+X` | 交换光标与标记 | core.zsh |
+| `Ctrl+G` | lazygit | tools.zsh |
+| `Ctrl+Z` | zellij 会话管理 | tools.zsh |
+| `Alt+Enter` | 在新行执行当前命令（保留当前行） | core.zsh |
+| `Alt+.` | 插入上一命令最后一个参数 | core.zsh |
+| `Alt+B` / `Alt+F` | 单词后退 / 前进 | core.zsh |
+
+> `Ctrl+Z` 已被 zellij 接管，会失去「挂起前台任务」的原义。
+> `Ctrl+G` 同样是自定义 widget（原义为 bell）。
+
+## 插件一览
+
+全部由 zinit 管理（`lib/plugins.zsh`），除 p10k 外均 Turbo 延迟加载。
+
+| 插件 | 作用 | 你该怎么用 |
+|---|---|---|
+| powerlevel10k | 提示符主题 | 改外观用 `p10k configure`；配置在 `.p10k.zsh` |
+| fzf-tab | 补全菜单增强 | 按 `Tab` 后：`/` 连续触发、`,`/`.` 切换分组、方向键选择 |
+| zsh-autosuggestions | 灰色行内历史建议 | 输入时灰色字是建议，按 `→`（End）采纳 |
+| fast-syntax-highlighting | 命令行实时语法高亮 | 无需操作：命令合法显绿、非法显红 |
+| zsh-you-should-use | 提醒你有更短的缩写可用 | 输入完整命令执行后，若存在缩写会提示「💡 别名提醒」（经 `lib/ysu-abbr.zsh` 修补后可检测 zsh-abbr 缩写） |
+| zsh-abbr | 缩写展开引擎 | 输入缩写 + `空格` 展开为完整命令；新增缩写改 `lib/abbr.zsh` |
+
+补全引擎 **carapace** 不是 zinit 插件，由 Homebrew 提供（`_carapace` 在 fpath），无需管理。
+
+## 环境变量来源
+
+| 变量 | 设置位置 | 值 / 说明 |
+|---|---|---|
+| `XDG_*` / `ZDOTDIR` | `.zshenv` | `~/.config`、`~/.local/share`、`~/.local/state`、`~/.cache`、`$XDG_CONFIG_HOME/zsh` |
+| `EDITOR` / `VISUAL` / `SUDO_EDITOR` | `.zshenv` | 默认 `nvim`，尊重预设值 |
+| `LANG` / `LESS` / `BROWSER` | `.zshenv` | `en_US.UTF-8` / 分页参数 / `open` |
+| `PATH` | `.zshenv` | 个人与工具目录前置 → 继承值 → 系统目录兜底；`typeset -gU` 去重 |
+| `fpath` | `.zshenv` | 前置 `/opt/homebrew/share/zsh/site-functions`；`typeset -gU` 去重 |
+| `HOMEBREW_NO_*` / `MISE_YES` | `.zshenv` | 关闭自动更新、交互询问、环境提示 |
+| `NODE_REPL_HISTORY` `NPM_CONFIG_USERCONFIG` `LESSHISTFILE` `DOCKER_CONFIG` | `.zshenv` | 各工具的 XDG 落点 |
+| 本机密钥 / 私有 PATH | `local.zsh`（不入库） | 由 `.zshenv` 加载，脚本与子进程同样可见 |
+
+> `.zshenv` 末尾追加 `/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` 作为兜底：
+> 继承的 PATH 为空时（`env -i`、cron、launchd 最小环境）不补齐会出现
+> `sort`/`grep` 等基础命令全部 `command not found`。
+
+## 常见排障
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 缩写敲了没反应（如 `ls`/`cat`/`grep`） | `zsh-abbr` 默认拒绝与已存在命令同名的缩写 | 确认 `lib/plugins.zsh` 的 `atload` 里有 `ABBR_FORCE=1`；smoke 会断言此项 |
+| `Ctrl+T` / `Ctrl+R` 无反应 | Television 未装或初始化失败 | `brew list television`；检查 `tv init zsh` |
+| `vf` 无反应 | 非 TTY 下 Television 无法交互 | 在真终端运行（注意：`vf` 是函数；abbr 里已改名 `vfn`） |
+| 提示符退回默认 | `.p10k.zsh` 未加载 | 检查 `ZDOTDIR` 与 `.zshrc` 末尾 source |
+| `y <查询>` 不开目录 | zoxide 未装或查询无结果 | `command -v zoxide`、`zoxide query -- <查询>` |
+| 系统命令找不到 | 继承 PATH 为空 | `.zshenv` 已有系统目录兜底 |
+| 本机环境变量未生效 | 写错文件 | 只写 `local.zsh`，由 `.zshenv` 加载，重开任意 shell |
+| 启动慢 | 同步插件增多 | 确认 `zinit ice` 都带 `wait`；`zsh-abbr` 同步加载会占 250ms |
+| 改了配置没生效 | 改了 `~/` 下的同名文件 | zsh 只读 `$ZDOTDIR` 下的版本；家目录入口是软链 |
+| lint 报错 | shuck 配置或代码问题 | `mise run lint`；ShellCheck 不支持 Zsh |

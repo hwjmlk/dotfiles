@@ -9,13 +9,16 @@
 [[ -n ${ZSH_VERSION-} ]] || return 0 2>/dev/null
 
 # ── 1. p10k instant prompt（必须在任何输出之前，最早加载）──
-source "$ZDOTDIR/lib/prompt.zsh"
+if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
+  source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+fi
 
-# ── 2. 外部命令 hook（mise activate / direnv）──
-# 必须在 instant prompt 之后：这两者会产生子进程，且需保证前置零输出。
-source "$ZDOTDIR/lib/hooks.zsh"
+# 插件前置变量（需在 zinit 加载前设置）
+ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=245'
+ZSH_AUTOSUGGEST_MANUAL_REBIND=1
+ZSH_AUTOSUGGEST_STRATEGY=(history completion)
 
-# ── 3. zinit 引导 ──
+# ── 2. zinit 引导 ──
 typeset -gA ZINIT
 ZINIT[ZCOMPDUMP_PATH]="${XDG_CACHE_HOME:-$HOME/.cache}/zinit/zcompdump"
 [[ -d "${ZINIT[ZCOMPDUMP_PATH]:h}" ]] || mkdir -p "${ZINIT[ZCOMPDUMP_PATH]:h}"
@@ -24,25 +27,24 @@ zinit_src="${XDG_DATA_HOME:-$HOME/.local/share}/zinit/bin/zinit.zsh"
 source "$zinit_src"
 unset zinit_src
 
-# ── 4. 核心选项与历史 ──
+# ── 3. hooks 延迟加载（Turbo，首个 prompt 后执行，不占启动耗时）──
+zinit ice wait'0' lucid atload'source "$ZDOTDIR/lib/hooks.zsh"'
+zinit light zdharma-continuum/null
+
+# ── 4. 核心选项、历史、键位 ──
 source "$ZDOTDIR/lib/core.zsh"
 
 # ── 5. 补全系统 ──
 source "$ZDOTDIR/lib/completion.zsh"
 
-# ── 6. 通用键位与 widget ──
-source "$ZDOTDIR/lib/keybindings.zsh"
-
-# ── 7. Turbo 插件加载（abbr 缩写通过 atload 回调定义）──
+# ── 6. Turbo 插件加载（abbr 缩写通过 atload 回调定义）──
 source "$ZDOTDIR/lib/plugins.zsh"
 
-# ── 8. 工具集成（各自内部按命令存在性与交互性守卫）──
-for tool in zoxide tv lazygit zellij; do
-  [[ -r "$ZDOTDIR/lib/tools/$tool.zsh" ]] && source "$ZDOTDIR/lib/tools/$tool.zsh"
-done
+# ── 7. 工具集成（各自内部按命令存在性与交互性守卫）──
+source "$ZDOTDIR/lib/tools.zsh"
 
-# ── 9. 个人函数（最后加载，优先级最高）──
+# ── 8. 个人函数（最后加载，优先级最高）──
 source "$ZDOTDIR/functions.zsh"
 
-# ── 10. p10k 主题 ──
+# ── 9. p10k 主题 ──
 [[ -r "$ZDOTDIR/.p10k.zsh" ]] && source "$ZDOTDIR/.p10k.zsh"
