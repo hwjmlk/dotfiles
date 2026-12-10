@@ -1,124 +1,132 @@
 #!/usr/bin/env zsh
-# Smoke 测试：验证核心功能正常。
-#
-# 用法：
-#   ZDOTDIR=~/.config/zsh zsh test/smoke.zsh
-#
-# 设计要点：
-#   · 环境类断言（PATH/fpath/EDITOR）必须用干净环境起真实 shell 验证，
-#     否则测不出「登录与非登录 shell 行为不一致」这类缺陷。
-#   · 工具缺失只 WARN 不 FAIL —— 配置对这些工具都是条件加载的，缺了也能正常工作。
-#   · abbr 是 Turbo 延迟加载的，需要真 PTY + 首个提示符才能验证。
+# Smoke 测试。用法：ZDOTDIR=~/.config/zsh zsh test/smoke.zsh
+# 约定：环境断言用干净环境起真 shell；工具缺失只 WARN；abbr 需要真 PTY 与首个提示符。
 
 set -eu
 
 ZDOTDIR="${ZDOTDIR:-$HOME/.config/zsh}"
 source "$ZDOTDIR/.zshenv"
 
-pass=0; fail=0; warn=0
-# 注意：不能用 (( pass++ )) —— pass 为 0 时表达式值为 0，返回非零状态，
-# 在 set -e 下会直接终止脚本。统一用赋值形式。
-ok()   { print -r -- "[OK]   $1"; pass=$(( pass + 1 )) }
-bad()  { print -u2 -r -- "[FAIL] $1"; fail=$(( fail + 1 )) }
-warns(){ print -r -- "[WARN] $1"; warn=$(( warn + 1 )) }
-check(){ if eval "$2"; then ok "$1"; else bad "$1"; fi }
+pass=0 fail=0 warn=0
+# 不用 (( pass++ ))：pass 为 0 时返回非零，set -e 会直接终止。
+ok()    { print -r -- "[OK]   $1"; pass=$(( pass + 1 )) }
+bad()   { print -u2 -r -- "[FAIL] $1"; fail=$(( fail + 1 )) }
+warns() { print -r -- "[WARN] $1"; warn=$(( warn + 1 )) }
+
+# 在干净环境里起一个 zsh 跑一段代码：clean_zsh <模式> <代码>
+clean_zsh() {
+  local flags=$1 code=$2
+  env -i HOME="$HOME" PATH="/usr/bin:/bin" TERM=xterm-256color \
+    /bin/zsh ${=flags} -c "$code" 2>/dev/null
+}
 
 print -r -- "[Smoke] 测试开始…"
 
-# ── 1. ZDOTDIR 与 XDG ──
-check "ZDOTDIR 指向配置仓库" '[[ "$ZDOTDIR" == */zsh ]]'
-check "XDG 四个目录均已设置" '[[ -n $XDG_CONFIG_HOME && -n $XDG_DATA_HOME && -n $XDG_STATE_HOME && -n $XDG_CACHE_HOME ]]'
+# ── 1. 基础环境 ──
+env_bad=0
+[[ "$ZDOTDIR" == */zsh ]] || { bad "ZDOTDIR 未指向配置仓库：$ZDOTDIR"; env_bad=1; }
+[[ -n $XDG_CONFIG_HOME && -n $XDG_DATA_HOME && -n $XDG_STATE_HOME && -n $XDG_CACHE_HOME ]] ||
+  { bad "XDG 目录未设置完整"; env_bad=1; }
+(( env_bad )) || ok "ZDOTDIR 与 XDG 目录已设置"
 
-# ── 2. 关键文件存在 ──
-for f in .zshenv .zshrc .p10k.zsh functions.zsh gitignore.template \
-         lib/core.zsh lib/completion.zsh lib/plugins.zsh \
-         lib/abbr.zsh lib/hooks.zsh lib/tools.zsh lib/ysu-abbr.zsh; do
-  check "文件存在：$f" "[[ -r \"\$ZDOTDIR/$f\" ]]"
+# ── 2. 仓库文件（存在 / 旧文件已删 / 语法）──
+files=(.zshenv .zshrc starship.toml functions.zsh gitignore.template
+  lib/core.zsh lib/completion.zsh lib/plugins.zsh lib/abbr.zsh
+  lib/hooks.zsh lib/tools.zsh lib/ysu-abbr.zsh)
+missing=()
+for f in $files; do [[ -r "$ZDOTDIR/$f" ]] || missing+=("$f"); done
+if (( $#missing )); then bad "缺少文件：${(j:, :)missing}"; else ok "关键文件齐全（${#files} 个）"; fi
+
+stale=(.zprofile aliases.zsh .p10k.zsh lib/tools lib/prompt.zsh lib/keybindings.zsh)
+leftover=()
+for f in $stale; do [[ -e "$ZDOTDIR/$f" ]] && leftover+=("$f"); done
+if (( $#leftover )); then bad "旧文件未清理：${(j:, :)leftover}"; else ok "旧文件确已删除（${#stale} 项）"; fi
+
+syntax=()
+for f in "$ZDOTDIR"/.zshenv "$ZDOTDIR"/.zshrc "$ZDOTDIR"/functions.zsh "$ZDOTDIR"/lib/*.zsh; do
+  zsh -n "$f" 2>/dev/null || syntax+=("${f:t}")
 done
-check "已无 .zprofile（登录环境已并入 .zshenv）" '[[ ! -e "$ZDOTDIR/.zprofile" ]]'
-check "已无 aliases.zsh（已改名 functions.zsh）" '[[ ! -e "$ZDOTDIR/aliases.zsh" ]]'
-check "已无 lib/tools/ 目录（已合并为 lib/tools.zsh）" '[[ ! -d "$ZDOTDIR/lib/tools" ]]'
-check "已无 lib/prompt.zsh（已并入 .zshrc）" '[[ ! -e "$ZDOTDIR/lib/prompt.zsh" ]]'
-check "已无 lib/keybindings.zsh（已并入 lib/core.zsh）" '[[ ! -e "$ZDOTDIR/lib/keybindings.zsh" ]]'
+if (( $#syntax )); then bad "语法错误：${(j:, :)syntax}"; else ok "全部 zsh 文件语法正确"; fi
 
-# ── 3. 全部 zsh 文件语法正确 ──
-for f in "$ZDOTDIR"/.zshenv "$ZDOTDIR"/.zshrc "$ZDOTDIR"/functions.zsh \
-         "$ZDOTDIR"/lib/*.zsh; do
-  if ! zsh -n "$f" 2>/dev/null; then bad "语法错误：${f:t}"; fi
-done
-ok "全部 zsh 文件语法检查完成"
+# ── 3. 家目录入口与配置软链 ──
+link_bad=0
+[[ -L "$HOME/.zshenv" && "$HOME/.zshenv" -ef "$ZDOTDIR/.zshenv" ]] ||
+  { bad "家目录 .zshenv 未软链到仓库（ZDOTDIR 交接依赖它）"; link_bad=1; }
+if [[ -e "$HOME/.zshrc" ]]; then
+  [[ -L "$HOME/.zshrc" && "$HOME/.zshrc" -ef "$ZDOTDIR/.zshrc" ]] ||
+    { bad "家目录 .zshrc 存在但不是指向仓库的软链"; link_bad=1; }
+else
+  warns "家目录 .zshrc 缺失（不影响 ZDOTDIR 加载；重跑 install.sh 可恢复）"
+fi
+[[ -L "$HOME/.config/starship.toml" && "$HOME/.config/starship.toml" -ef "$ZDOTDIR/starship.toml" ]] ||
+  warns "$HOME/.config/starship.toml 未软链到仓库（重跑 install.sh 可创建）"
+(( link_bad )) || ok "家目录软链检查完成"
 
-# ── 4. 环境在三种 shell 中一致（核心回归防护）──
-# 曾经的缺陷：非登录交互 shell 完全丢失 PATH/fpath/EDITOR/mise hook。
+# ── 4. 三种 shell 的环境一致 ──
 probe='print -r -- "P|${EDITOR:-UNSET}|$([[ :$PATH: == *:/opt/homebrew/bin:* ]] && print Y || print N)|$([[ -n ${fpath[(r)/opt/homebrew/share/zsh/site-functions]} ]] && print Y || print N)"'
-for mode in "非交互" "非登录交互" "登录交互"; do
-  case $mode in
-    非交互)     out=$(env -i HOME="$HOME" PATH="/usr/bin:/bin" /bin/zsh -c "$probe" 2>/dev/null) ;;
-    非登录交互) out=$(env -i HOME="$HOME" PATH="/usr/bin:/bin" TERM=xterm-256color /bin/zsh -i -c "$probe" 2>/dev/null) ;;
-    登录交互)   out=$(env -i HOME="$HOME" PATH="/usr/bin:/bin" TERM=xterm-256color /bin/zsh -l -i -c "$probe" 2>/dev/null) ;;
-  esac
+for mode in "非交互: " "非登录交互:-i" "登录交互:-l -i"; do
+  name=${mode%%:*}
+  out=$(clean_zsh "${mode#*:}" "$probe")
   if [[ "$out" == "P|nvim|Y|Y" ]]; then
-    ok "$mode shell：EDITOR/PATH/fpath 均正确"
+    ok "$name shell：EDITOR/PATH/fpath 均正确"
   else
-    bad "$mode shell 环境异常 → ${out:-无输出}"
+    bad "$name shell 环境异常 → ${out:-无输出}"
   fi
 done
 
-# ── 5. mise / direnv hook 在交互 shell 中生效 ──
-hookprobe='print -r -- "H|${#chpwd_functions[(I)*mise*]}|${#chpwd_functions[(I)*direnv*]}"'
-hout=$(env -i HOME="$HOME" PATH="/usr/bin:/bin" TERM=xterm-256color /bin/zsh -i -c "$hookprobe" 2>/dev/null || true)
-if [[ "$hout" == H\|1\|* ]]; then
-  ok "mise chpwd hook 已注册（恰好 1 个）"
+# ── 5. 交互 shell 状态：hooks、提示符、标题、目录栈键位（一次 spawn）──
+stateprobe='print -r -- "S|${#chpwd_functions[(I)*mise*]}|${#chpwd_functions[(I)*direnv*]}|${#chpwd_functions[(I)*zoxide*]}|${STARSHIP_SHELL:-NONE}|${+functions[prompt_starship_precmd]}|${#precmd_functions[(I)_zsh_set_title]}|$(bindkey "^[1" 2>/dev/null)"'
+IFS='|' read -r _ s_mise s_direnv s_zoxide s_shell s_prompt s_title s_alt <<<"$(clean_zsh -i "$stateprobe")"
+state_bad=0
+[[ "$s_mise" == 1 ]] || { bad "mise chpwd hook 数量异常（$s_mise）"; state_bad=1; }
+[[ "$s_direnv" -ge 1 ]] || { bad "direnv chpwd hook 未注册"; state_bad=1; }
+[[ "$s_zoxide" == 1 ]] || { bad "zoxide 初始化次数异常（$s_zoxide，应为 1）"; state_bad=1; }
+[[ "$s_shell" == zsh && "$s_prompt" == 1 ]] || { bad "starship 未接管提示符（shell=$s_shell prompt=$s_prompt）"; state_bad=1; }
+[[ "$s_title" == 1 ]] || { bad "标签标题 precmd 钩子未注册"; state_bad=1; }
+[[ "$s_alt" == *dirs_jump_1* ]] || { bad "Alt+1 未绑定 dirs_jump_1 → ${s_alt:-空}"; state_bad=1; }
+(( state_bad )) || ok "交互 shell：hooks / 提示符 / 标题 / Alt+1 均正常"
+
+cachedir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/init"
+if [[ -r "$cachedir/starship.zsh" && -r "$cachedir/zoxide.zsh" && -r "$cachedir/tv.zsh" ]]; then
+  ok "工具 init 缓存已生成（starship/zoxide/tv）"
 else
-  bad "mise hook 异常 → ${hout:-无输出}"
+  warns "工具 init 缓存未生成（首次启动后会自动建立）"
 fi
 
-# zoxide 只应初始化一次（曾经有 3 个钩子）
-zout=$(env -i HOME="$HOME" PATH="/usr/bin:/bin" TERM=xterm-256color /bin/zsh -i -c \
-  'print -r -- "Z|${#chpwd_functions[(I)*zoxide*]}"' 2>/dev/null || true)
-if [[ "$zout" == "Z|1" ]]; then
-  ok "zoxide 只初始化一次"
+# ── 6. 解析与函数 ──
+if (( $+commands[starship] )); then
+  STARSHIP_CONFIG="$ZDOTDIR/starship.toml" starship prompt >/dev/null 2>&1 ||
+    bad "starship.toml 解析失败（starship prompt 返回非零）"
+  ok "starship.toml 可被解析"
 else
-  bad "zoxide 重复初始化 → ${zout:-无输出}"
+  warns "未安装 starship，跳过配置解析检查"
 fi
 
-# ── 6. 关键函数已加载 ──
 source "$ZDOTDIR/functions.zsh"
+fn_missing=()
 for fn in take y ginit gnew gprune-local gacp gfix vf bak extract compress psk pk meminfo diskinfo up; do
-  (( $+functions[$fn] )) || bad "缺少函数：$fn"
+  (( $+functions[$fn] )) || fn_missing+=("$fn")
 done
-ok "functions.zsh 关键函数检查完成"
+if (( $#fn_missing )); then bad "缺少函数：${(j:, :)fn_missing}"; else ok "functions.zsh 关键函数齐全"; fi
 
-# ── 7. functions.zsh 不应再定义任何 alias（归属约定）──
 if grep -qE '^[[:space:]]*alias ' "$ZDOTDIR/functions.zsh"; then
-  bad "functions.zsh 中仍存在 alias 定义（应全部归 lib/abbr.zsh）"
+  bad "functions.zsh 中出现 alias（应全部归 lib/abbr.zsh）"
 else
-  ok "functions.zsh 无 alias 定义（单一归属）"
+  ok "functions.zsh 无 alias 定义"
 fi
 
-# ── 8. Alt+1~9 目录栈 widget ──
-wout=$(env -i HOME="$HOME" PATH="/usr/bin:/bin" TERM=xterm-256color /bin/zsh -i -c \
-  'print -r -- "W|$(bindkey "^[1" 2>/dev/null)"' 2>/dev/null || true)
-if [[ "$wout" == *dirs_jump_1* ]]; then
-  ok "Alt+1 绑定到 dirs_jump_1（真实目录栈跳转）"
-else
-  bad "Alt+1 未绑定到目录栈 widget → ${wout:-无输出}"
-fi
-
-# ── 9. abbr 已注册（需真 PTY + 首个提示符触发 Turbo）──
-# 关键回归防护：zsh-abbr v6 的 _abbr:util_check_command 会静默拒绝与已存在命令同名的缩写，
-# 不加 force 时 ls / cat / cc / grep / find / diff / du / top / ps / fd 全部丢失且无报错。
-# 这里专门断言这几个「与系统命令同名」的缩写必须存在。
-# 注意键名经过 ${(qqq)} 引用，查找必须写成 ABBR[...${(qqq)n}]，直接写 ABBR[ls] 永远查不到。
+# ── 7. abbr（真 PTY + 首个提示符）──
+# 与系统命令同名的缩写（ls/cat/cc）缺 ABBR_FORCE 会被静默丢弃；
+# 键名经过 ${(qqq)} 编码，查找必须写成 ABBR[...${(qqq)n}]。
 if (( $+commands[script] )); then
-  abbr_probe='local n miss=(); for n in ls cat cc gs vfn; do [[ -n ${(Q)ABBR_REGULAR_SESSION_ABBREVIATIONS[${(qqq)n}]} ]] || miss+=($n); done; print -r -- "A|${#ABBR_REGULAR_SESSION_ABBREVIATIONS}|${miss:-NONE}"'
-  aout=$( { sleep 2; print -r -- "$abbr_probe"; sleep 0.6; print -r -- 'exit'; } \
-    | script -q /dev/null env -i HOME="$HOME" PATH="/usr/bin:/bin" TERM=xterm-256color /bin/zsh -i 2>&1 \
-    | tr -d '\r' | grep -oE 'A\|[0-9]+\|[A-Za-z ]*' | tail -1 )
+  abbr_probe='miss=(); for n in ls cat cc gs vfn; do [[ -n ${(Q)ABBR_REGULAR_SESSION_ABBREVIATIONS[${(qqq)n}]} ]] || miss+=($n); done; print -r -- "A|${#ABBR_REGULAR_SESSION_ABBREVIATIONS}|${miss:-NONE}"'
+  aout=$( { sleep 2; print -r -- "$abbr_probe"; sleep 0.6; print -r -- 'exit'; } |
+    script -q /dev/null env -i HOME="$HOME" PATH="/usr/bin:/bin" TERM=xterm-256color /bin/zsh -i 2>&1 |
+    tr -d '\r' | grep -oE 'A\|[0-9]+\|[A-Za-z ]*' | tail -1)
   if [[ "$aout" == A\|*\|NONE ]]; then
-    ok "abbr 已注册且与系统命令同名的缩写（ls/cat/cc）及关键缩写（gs/vfn）均生效 → $aout"
+    ok "abbr 已注册，同名于系统命令及关键缩写均生效（$aout）"
   elif [[ "$aout" == A\|* ]]; then
-    bad "以下缩写被 zsh-abbr 丢弃（缺 ABBR_FORCE）→ $aout"
+    bad "以下缩写被丢弃（缺 ABBR_FORCE）：$aout"
   else
     bad "abbr 未注册（Turbo 延迟加载失效）→ ${aout:-无输出}"
   fi
@@ -126,11 +134,13 @@ else
   warns "无 script 命令，跳过 abbr 的 PTY 验证"
 fi
 
-# ── 10. 工具链存在性（缺失只 WARN：配置均为条件加载）──
-for cmd in nvim git brew mise zoxide fzf bat eza carapace rg fd delta dust \
-           yazi zellij lazygit btop procs httpie jq yq uv direnv shfmt tv; do
-  (( $+commands[$cmd] )) || warns "工具未安装：$cmd（相关缩写/函数会自动跳过）"
+# ── 8. 工具链（缺失只 WARN）──
+tools_missing=()
+for cmd in nvim git brew mise zoxide starship fzf bat eza carapace rg fd delta dust \
+  yazi zellij lazygit btop procs xh jq yq uv direnv shfmt tv; do
+  (( $+commands[$cmd] )) || tools_missing+=("$cmd")
 done
+if (( $#tools_missing )); then warns "工具未安装（相关缩写/函数会自动跳过）：${(j:, :)tools_missing}"; fi
 ok "工具链检查完成"
 
 # ── 汇总 ──

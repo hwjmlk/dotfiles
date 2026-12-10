@@ -1,38 +1,18 @@
-# mise 工具声明：固定 shuck（原生 Zsh 静态检查器）的版本来源。
-# 由 mise 在 `mise install` / `mise exec` 时读取；install.sh 会在仓库目录内执行安装。
-# 存在意义：门禁检查器不污染全局工具集，版本统一且可复现。
-
-# ── 工具版本 ──
+# mise 声明：shuck 是 lint 门禁，固定在仓库内安装，不污染全局。
 [tools]
 "aqua:ewhauser/shuck" = "latest"
 
-# ── 运行时版本（项目级 .mise.toml 优先，这里作全局默认）──
-# Node.js
+# 运行时默认版本（项目级 .mise.toml 优先）
 "node" = "lts"
-# Python
 "python" = "3.12"
-# Go
 "go" = "latest"
-# Rust（网络原因可选，按需安装）
-# "rust" = "stable"
-# Java
 "java" = "21"
-# Bun
 "bun" = "latest"
-# Deno
 "deno" = "latest"
 
-# ── 任务别名（全局可用 `mise run <task>`）──
 [tasks]
-# 代码检查
 lint = "shuck check"
-# 测试
 test = "ZDOTDIR=$PWD zsh test/smoke.zsh"
-# 格式检查（只报告不改写）
-# 刻意不用 `shfmt -w .`：当前代码风格是「单行守卫」写法，
-# 而 shfmt 默认会把 `(( $# )) || { ...; return 2 }` 拆成多行，
-# 跑一次 -w 会产生大面积与功能无关的改动。若要统一风格，
-# 应先在 .editorconfig 里定好规则，再一次性格式化，而不是每次 fmt 都制造噪音。
+# 只报告不改写：shfmt 会把单行守卫拆成多行，跑 -w 会造成大面积无关 diff。
 fmt = "shfmt -d ."
-# 更新依赖
 deps_update = "mise upgrade && mise prune"

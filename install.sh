@@ -1,6 +1,5 @@
 #!/usr/bin/env zsh
-# 安装本仓库配置、Brewfile 工具与 zinit，并在安装后跑门禁验收。
-# 由用户手动执行（或 CI 调用）；--dry-run 只排练，--full 扩大验收范围。
+# 安装本仓库配置、Brewfile 工具与 zinit，并跑门禁验收。--dry-run 只排练，--full 扩大验收。
 
 set -eu
 
@@ -39,16 +38,16 @@ run() {
   fi
 }
 
-# ── 运行时预取：预热插件与 p10k/gitstatus 缓存 ──
+# ── 运行时预取：预热 zinit 插件与 Turbo 延迟加载缓存 ──
 prefetch_runtime() {
   local tmp cfg rc
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/zsh-prefetch.XXXXXX") || return 1
   cfg="$tmp/config"
   command mkdir -p "$cfg"
   command cp -- "$repo_dir/.zshenv" "$repo_dir/.zshrc" \
-    "$repo_dir/.p10k.zsh" "$repo_dir/functions.zsh" "$cfg/" 2>/dev/null || true
+    "$repo_dir/functions.zsh" "$cfg/" 2>/dev/null || true
   command cp -r "$repo_dir/lib" "$cfg/" 2>/dev/null || true
-  # 不包含 local.zsh，避免读取本机设置
+  # 不带 local.zsh（本机私设）；starship 从家目录软链读配置。
   if command -v script >/dev/null 2>&1; then
     command script -q /dev/null env -u _ZDOT_PROFILE_LOADED \
       ZDOTDIR="$cfg" XDG_CONFIG_HOME="$config_home" XDG_DATA_HOME="$data_home" \
@@ -71,7 +70,7 @@ prefetch_runtime() {
   print -u2 -r -- '此配置仅支持 Apple Silicon macOS。'
   exit 1
 }
-# brew 只在真要安装时才要求：dry-run 是给人看剧本的，没有 brew 也该能排练。
+# dry-run 不要求 brew，方便排练。
 if ((! DRY_RUN)); then
   command -v brew >/dev/null || {
     print -u2 -r -- '请先安装 Homebrew。'
@@ -80,9 +79,8 @@ if ((! DRY_RUN)); then
 fi
 
 # ── 软链接入口文件 ──
-# 只有 .zshenv 与 .zshrc 需要软链：.zshenv 负责把 ZDOTDIR 指向本仓库，
-# .zshrc 仅为兼容「ZDOTDIR 未生效」的兜底场景。
-# 本仓库已无 .zprofile —— 登录环境全部并入 .zshenv，登录/非登录 shell 行为一致。
+# .zshenv 负责把 ZDOTDIR 指到本仓库；.zshrc 是 ZDOTDIR 未生效时的兜底；
+# starship.toml 在 $XDG_CONFIG_HOME 下，需要单独处理。
 print -r -- "链接入口文件…"
 for rcfile in .zshenv .zshrc; do
   target="$HOME/$rcfile"
@@ -95,6 +93,20 @@ for rcfile in .zshenv .zshrc; do
     print -u2 -r -- "  ⚠ 保留现有 $target（手动处理）"
   fi
 done
+
+# starship 配置
+starship_target="$config_home/starship.toml"
+starship_source="$repo_dir/starship.toml"
+if [[ -L "$starship_target" && -e "$starship_target" && "$starship_target:A" == "$starship_source:A" ]]; then
+  print -r -- "  ✓ starship.toml 已正确链接"
+elif [[ ! -e "$starship_target" && ! -L "$starship_target" ]]; then
+  run mkdir -p "$config_home"
+  run ln -s "$starship_source" "$starship_target" && print -r -- "  → 已链接 starship.toml"
+elif [[ -f "$starship_target" && ! -L "$starship_target" ]]; then
+  print -u2 -r -- "  ⚠ 保留现有 $starship_target（若要入库：mv 到 $starship_source 后重建软链）"
+else
+  print -u2 -r -- "  ⚠ 保留现有 $starship_target（手动处理）"
+fi
 
 # ── 首次创建 local.zsh（从模板复制，不入库）──
 if [[ ! -f "$repo_dir/local.zsh" ]]; then
@@ -134,19 +146,16 @@ for zinit_file in "$zinit_bin"/*.zsh(N) "$zinit_bin"/share/git-process-output.zs
 done
 
 # ── 核心配置不做 zcompile ──
-# 实测结论：zsh 在 source 某文件时，只要同名源文件存在就一定读源文件，
-# 不会因 .zwc 更新而改用 .zwc；把源文件删掉后 source 直接报 no such file。
-# 因此对 .zshenv/.zshrc/lib/*.zsh 做 zcompile 产生的 16 个 .zwc 完全无效，
-# 只会增加仓库噪音与「改了没生效」的误判风险，故移除。
+# 实测：同名源文件存在时 zsh 只读源文件，.zwc 永远不会被用到，只会造成「改了没生效」的误判。
 
 # ── 安装后门禁 ──
 if ((! DRY_RUN)); then
-  print -r -- '预热 zinit 插件、OMZ snippet 与 p10k/gitstatus 缓存…'
+  print -r -- '预热 zinit 插件与 Turbo 延迟加载缓存…'
   if ! prefetch_runtime; then
     print -u2 -r -- '预热失败：请检查网络与 zinit 目录权限后重跑 install.sh。'
     exit 1
   fi
-  print -r -- '[ok] 插件与提示符缓存已预热'
+  print -r -- '[ok] 插件缓存已预热'
 
   # 验证引导：干净环境起 shell，确认 ~/.zshenv 把 ZDOTDIR 指到本仓库
   boot_zdotdir=$(env -u ZDOTDIR -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME \
@@ -163,7 +172,6 @@ if ((! DRY_RUN)); then
     (cd "$repo_dir" && mise exec -- shuck check)
     env ZDOTDIR="$repo_dir" XDG_DATA_HOME="$data_home" zsh "$repo_dir/test/smoke.zsh"
   else
-    env ZDOTDIR="$repo_dir" XDG_DATA_HOME="$data_home" ZSH_TEST_MUTATION=0 ZSH_TEST_TTY=0 \
-      zsh "$repo_dir/test/smoke.zsh"
+    env ZDOTDIR="$repo_dir" XDG_DATA_HOME="$data_home" zsh "$repo_dir/test/smoke.zsh"
   fi
 fi

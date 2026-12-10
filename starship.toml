@@ -1,0 +1,24 @@
+# ~/.config/zsh/starship.toml
+
+add_newline = false
+command_timeout = 2000
+format = "$directory$git_branch$character"
+
+[directory]
+truncate_to_repo = true
+truncation_length = 2
+truncation_symbol = "…/"
+style = "bright-black"
+format = "[$path]($style)"
+
+[git_branch]
+style = "blue"
+format = " [$branch]($style)"
+truncation_length = 24
+truncation_symbol = "…"
+
+[character]
+success_symbol = "[➜](#A3BE8C)"
+error_symbol = "[➜](#BF616A)"
+vimcmd_symbol = "[❮](#EBCB8B)"
+format = " $symbol"

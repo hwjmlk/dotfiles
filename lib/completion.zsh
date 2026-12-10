@@ -1,29 +1,26 @@
-# ~/.config/zsh/lib/completion.zsh
-# 补全初始化：zinit completions、carapace、fzf-tab、zicompinit
-# 由 .zshrc source（core.zsh 之后）
+# ~/.config/zsh/lib/completion.zsh —— 补全初始化（zinit completions、carapace、fzf-tab）。
 
-# 补全缓存目录
+# 补全缓存
 [[ -d "${XDG_CACHE_HOME:-$HOME/.cache}/zsh" ]] || mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
 zstyle ':completion:*' cache-path "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/.zcompcache"
 zstyle ':fzf-tab:*' fzf-flags --height=60% --border
 
-# 兜底补全目录（按需生成的补全脚本存放处）
+# 按需生成的补全脚本目录
 compdir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/completions"
 [[ -d "$compdir" ]] || mkdir -p "$compdir"
 fpath=("$compdir" $fpath)
 
-# zinit 补全系统
 autoload -Uz _zinit
 zinit ice lucid nocompletions
 zinit light zsh-users/zsh-completions
 
-# carapace：通用补全引擎（补全函数由 Homebrew 提供，经 .zshenv fpath）
+# carapace 的补全函数由 Homebrew 提供（经 .zshenv 的 fpath）
 if (( $+commands[carapace] )); then
   zstyle ':completion:*' format $'\e[2;37m-- %d --\e[0m'
   zstyle ':completion:*:git:*' group-order 'main commands' 'alias commands' 'external commands'
 fi
 
-# fzf-tab 样式
+# fzf-tab 样式与预览
 zstyle ':fzf-tab:*' switch-group ',' '.'
 zstyle ':fzf-tab:*' prefix ''
 zstyle ':fzf-tab:*' continuous-trigger '/'
@@ -33,17 +30,16 @@ zstyle ':fzf-tab:complete:git-checkout:*' fzf-preview 'git log --oneline --graph
 zstyle ':fzf-tab:complete:git-diff:*' fzf-preview 'git diff --color=always $word'
 zstyle ':fzf-tab:complete:*:*' fzf-preview 'bat --color=always --style=plain --paging=never $realpath 2>/dev/null || eza -1 --color=always --icons=auto $realpath 2>/dev/null'
 
-# 首次运行时补全 dump 不存在，zicompinit 会重建；随后直接复用缓存
 zicompinit
 zicdreplay
 (( ${+_comps} )) && _comps["zinit"]=_zinit
 
-# carapace: 在 compinit 后绑定 menuselect keymap（此时 keymap 已存在）
+# menuselect keymap 要等 compinit 之后才存在
 if (( $+commands[carapace] )); then
   bindkey -M menuselect '^[^M' .accept-line 2>/dev/null
 fi
 
-# 额外命令补全（carapace 存在时由它统一提供，无需逐个生成）
+# 没有 carapace 时，逐个生成常用命令的补全
 if (( ! $+commands[carapace] )); then
   for cmd in mise uv docker kubectl gh; do
     (( $+commands[$cmd] )) || continue

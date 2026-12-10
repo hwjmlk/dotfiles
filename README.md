@@ -14,8 +14,9 @@
 │                  XDG / ZDOTDIR / PATH / fpath / EDITOR / 工具 XDG 落点 / local.zsh
 │                  硬约束：零外部命令、零输出、幂等
 ├── .zshrc         仅交互式 shell 读取
-│                  instant prompt → zinit → hooks → core → completion
-│                  → plugins → tools → functions → p10k
+│                  zinit → hooks → core → completion
+│                  → plugins → tools → functions → starship
+├── starship.toml  提示符配置（~/.config/starship.toml 软链到此，仓库为唯一来源）
 └── lib/
     ├── core.zsh        选项、历史、目录栈、全部键位与 widget
     ├── completion.zsh  补全系统（carapace、fzf-tab、zicompinit）
@@ -36,7 +37,7 @@ IDE 集成终端、子 shell、脚本全部会丢失这些变量 —— 而 `fpa
 这类缺陷从架构上消失。实测启动耗时也因此趋同（登录 216ms / 非登录 211ms）。
 
 需要外部命令的 `mise activate` 与 `direnv hook` 不能放 `.zshenv`（脚本每次启动都要读），
-放进 `lib/hooks.zsh` 由 `.zshrc` 经 zinit Turbo 延迟加载（首个 prompt 后执行）。
+放进 `lib/hooks.zsh`，由 `.zshrc` 注册的一次性 `precmd` 钩子在首个 prompt 后加载。
 mise shims 已由 `.zshenv` 放进 PATH，所以脚本不依赖 hook 也能用到 mise 管理的运行时。
 
 ## 启动链路
@@ -44,14 +45,13 @@ mise shims 已由 `.zshenv` 放进 PATH，所以脚本不依赖 hook 也能用�
 ```text
 所有 zsh 进程：  .zshenv
 交互式 shell：   .zshenv → .zshrc
-                    ├─ instant prompt（p10k，必须最早，零前置输出）
                     ├─ zinit 引导
-                    ├─ lib/hooks.zsh（Turbo wait'0'：mise + direnv）
+                    ├─ lib/hooks.zsh（首个 prompt 后一次性加载：mise + direnv）
                     ├─ lib/core.zsh → completion.zsh
                     ├─ lib/plugins.zsh（Turbo 延迟加载，首提示符后）
                     ├─ lib/tools.zsh（各节按命令存在性守卫）
                     ├─ functions.zsh
-                    └─ .p10k.zsh
+                    └─ starship 初始化（eval "$(starship init zsh --print-full-init)"）
 ```
 
 ## 缩写与函数的归属约定
@@ -74,7 +74,7 @@ mise shims 已由 `.zshenv` 放进 PATH，所以脚本不依赖 hook 也能用�
 
 | 命令 | 作用 |
 |---|---|
-| `reload` | `exec zsh -l`，重载配置 |
+| `reload`（abbr） | `exec zsh -l`，重载配置 |
 | `take <目录>...` | 创建全部目录并进入最后一级 |
 | `y [目录或查询]` | yazi；查询参数先走 zoxide，不改父 shell 目录 |
 | `vf` | 用 Television 选文件，Neovim 打开 |
@@ -90,8 +90,8 @@ mise shims 已由 `.zshenv` 放进 PATH，所以脚本不依赖 hook 也能用�
 | `psk <pattern>` | `pgrep -f` 匹配并结束进程，真终端下先确认 |
 | `pk <端口>` | 杀掉占用指定端口的进程 |
 | `extract` / `compress` | 解压 / 压缩 |
-| `zshdiag` | 输出 zinit report 与状态 |
-| `meminfo` / `diskinfo` / `cpuinfo` / `sysinfo` | 系统信息 |
+| `zshdiag`（abbr） | 输出 zinit report 与状态 |
+| `meminfo` / `diskinfo` | 内存 / 磁盘信息 |
 
 Git 缩写（`g`/`gs`/`gss`/`gco`/`gpl`/`gps` 等）、命令替代（`ls`→eza、`cat`→bat、
 `grep`→rg、`find`→fd、`diff`→delta、`du`→dust、`top`→btop、`ps`→procs）
@@ -99,8 +99,15 @@ Git 缩写（`g`/`gs`/`gss`/`gco`/`gpl`/`gps` 等）、命令替代（`ls`→eza
 
 ### 提示符
 
-Powerlevel10k，Pure 风格、Snazzy 配色、无图标与无 Powerline 分隔符。
-外观改 `.p10k.zsh`，新开 shell 生效。Git 状态由异步 `gitstatusd` 提供。
+极简一行：`…/app  main  ➜`，只有目录、分支、指针；配置在本仓库 `starship.toml`
+（`~/.config/starship.toml` 是软链，仓库是唯一来源）。
+
+颜色目前用 `#rrggbb`：不认 24-bit 的终端会把 `38;2;r;g;b` 里的 `r` 当 256 色索引，
+整行会变成同一个颜色；遇到这种情况把 style 换成 16 色名字（`blue`/`green`/`bright-black`）。
+
+**启动优化**：zoxide / tv / starship 的 init 输出缓存在 `~/.cache/zsh/init/`
+（按二进制 mtime 失效，升级后自动重建）；`compinit` 用 `-C` 跳过 compaudit 的目录权限审计。
+实测交互启动约 50–60ms（优化前 ~108ms）。
 
 ## 安装
 
@@ -113,8 +120,8 @@ git clone <repo> ~/.config/zsh
 ~/.config/zsh/install.sh --dry-run  # 只打印动作，不写盘，不要求已装 Homebrew
 ```
 
-脚本会软链 `~/.zshenv` 与 `~/.zshrc`、创建 `local.zsh`、安装 Brewfile 工具与 mise 工具、
-获取 zinit 并预热插件与提示符缓存，最后验证 `ZDOTDIR` 交接并跑 smoke。
+脚本会软链 `~/.zshenv` 与 `~/.zshrc`（以及 `~/.config/starship.toml`）、创建 `local.zsh`、
+安装 Brewfile 工具与 mise 工具、获取 zinit 并预热插件缓存，最后验证 `ZDOTDIR` 交接并跑 smoke。
 
 > 脚本**不对核心配置做 `zcompile`**。实测：zsh 在 `source` 某文件时，只要同名源文件存在
 > 就一定读源文件，不会因 `.zwc` 更新而改用 `.zwc`；删掉源文件后 `source` 直接报错。
@@ -126,7 +133,7 @@ git clone <repo> ~/.config/zsh
 `local.zsh` 由 `.zshenv` 加载 —— **每个 zsh 进程（含脚本、子进程）都能读到**，
 所以密钥对脚本同样可用。该文件已被 `.gitignore` 排除，模板见 `local.zsh.example`。
 
-硬约束：`local.zsh` **不得产生任何输出**（会破坏 p10k instant prompt 与管道语义），
+硬约束：`local.zsh` **不得产生任何输出**（会破坏管道语义与提示符渲染），
 **不得调用外部命令**（`.zshenv` 每个进程都读，fork 会拖慢脚本）。
 
 ## 测试
@@ -156,6 +163,7 @@ mise hook 恰好注册一次、zoxide 只初始化一次、`Alt+1` 目录栈绑�
 | `du` | `dust` | dust |
 | `top` | `btop` | btop |
 | `ps` | `procs` | procs |
+| `get` `post` `put` `patch` `delete` | `xh GET` 等方法缩写 | xh |
 | `lg` / `lzd` | `lazygit` / `lazydocker` | 对应工具 |
 | `d` `dc` `dps` `dpsa` `dlog` `dexec` `dprune` `dimg` | docker 系列 | docker |
 | `zj` `zja` `zjr` `zjs` `zjd` | zellij 系列 | zellij |
@@ -196,18 +204,18 @@ mise hook 恰好注册一次、zoxide 只初始化一次、`Alt+1` 目录栈绑�
 
 ## 插件一览
 
-全部由 zinit 管理（`lib/plugins.zsh`），除 p10k 外均 Turbo 延迟加载。
+全部由 zinit 管理（`lib/plugins.zsh`），均 Turbo 延迟加载。
 
 | 插件 | 作用 | 你该怎么用 |
 |---|---|---|
-| powerlevel10k | 提示符主题 | 改外观用 `p10k configure`；配置在 `.p10k.zsh` |
 | fzf-tab | 补全菜单增强 | 按 `Tab` 后：`/` 连续触发、`,`/`.` 切换分组、方向键选择 |
 | zsh-autosuggestions | 灰色行内历史建议 | 输入时灰色字是建议，按 `→`（End）采纳 |
 | fast-syntax-highlighting | 命令行实时语法高亮 | 无需操作：命令合法显绿、非法显红 |
-| zsh-you-should-use | 提醒你有更短的缩写可用 | 输入完整命令执行后，若存在缩写会提示「💡 别名提醒」（经 `lib/ysu-abbr.zsh` 修补后可检测 zsh-abbr 缩写） |
+| zsh-you-should-use | 提醒你有更短的缩写可用 | 手敲完整命令执行后提示「abbr … → gs」；用缩写本身不提醒（`lib/ysu-abbr.zsh` 会追踪 abbr 展开来源，避免自指） |
 | zsh-abbr | 缩写展开引擎 | 输入缩写 + `空格` 展开为完整命令；新增缩写改 `lib/abbr.zsh` |
 
-补全引擎 **carapace** 不是 zinit 插件，由 Homebrew 提供（`_carapace` 在 fpath），无需管理。
+补全引擎 **carapace** 与提示符 **starship** 都不是 zinit 插件，由 Homebrew 提供；
+starship 的初始化在 `.zshrc` 末尾（`eval "$(starship init zsh --print-full-init)"`），无需管理。
 
 ## 环境变量来源
 
@@ -233,7 +241,7 @@ mise hook 恰好注册一次、zoxide 只初始化一次、`Alt+1` 目录栈绑�
 | 缩写敲了没反应（如 `ls`/`cat`/`grep`） | `zsh-abbr` 默认拒绝与已存在命令同名的缩写 | 确认 `lib/plugins.zsh` 的 `atload` 里有 `ABBR_FORCE=1`；smoke 会断言此项 |
 | `Ctrl+T` / `Ctrl+R` 无反应 | Television 未装或初始化失败 | `brew list television`；检查 `tv init zsh` |
 | `vf` 无反应 | 非 TTY 下 Television 无法交互 | 在真终端运行（注意：`vf` 是函数；abbr 里已改名 `vfn`） |
-| 提示符退回默认 | `.p10k.zsh` 未加载 | 检查 `ZDOTDIR` 与 `.zshrc` 末尾 source |
+| 提示符退回默认 | starship 未初始化 | `command -v starship`；检查 `~/.config/starship.toml` 软链与 `.zshrc` 第 8 节 |
 | `y <查询>` 不开目录 | zoxide 未装或查询无结果 | `command -v zoxide`、`zoxide query -- <查询>` |
 | 系统命令找不到 | 继承 PATH 为空 | `.zshenv` 已有系统目录兜底 |
 | 本机环境变量未生效 | 写错文件 | 只写 `local.zsh`，由 `.zshenv` 加载，重开任意 shell |

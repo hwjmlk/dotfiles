@@ -1,14 +1,9 @@
-# shuck 的项目配置：声明要静默的 Zsh lint 规则。
-# 由 `shuck check` 读取；install.sh --full 会调用它做静态门禁。
-# 存在意义：只豁免确有理由的告警，避免为了过检查而改写合理代码。
-
-# ── lint 豁免 ──
-# 每条豁免都写清理由，否则后来者分不清是刻意放过还是漏改。
+# shuck 的 lint 豁免：每条都写明理由，否则分不清是刻意放过还是漏改。
 [lint]
 ignore = [
-  "C001",   # 插件前置变量（zsh-autosuggestions 等）供插件读取，非本脚本直接使用。
-  "C002",   # source 路径由运行时变量拼接（instant prompt、zinit、tv init 等），静态分析看不到目标。
-  "C003",   # source 路径由运行时变量拼接（zinit、local.zsh、instant prompt），静态分析看不到目标。
-  "C005",   # 单引号里的 $VAR 是给读者照抄的字面量，本来就不该展开。
-  "C010",   # smoke 测试中 &&/|| 链式写法是有意为之：成功打印 [OK]，失败打印 [WARN]。
+  "C001",   # 插件前置变量，供插件读取
+  "C002",   # source 路径由运行时变量拼接（zinit、tv init 等）
+  "C003",   # source 路径由运行时变量拼接（zinit、local.zsh）
+  "C005",   # 单引号里的 $VAR 是给读者照抄的字面量
+  "C010",   # smoke 里的 &&/|| 链是刻意写法
 ]

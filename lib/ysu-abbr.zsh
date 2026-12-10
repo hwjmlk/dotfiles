@@ -1,72 +1,50 @@
-# ~/.config/zsh/lib/ysu-abbr.zsh
-# 让 zsh-you-should-use 能检测 zsh-abbr 的会话缩写。
-#
-# 背景：YSU 的 _check_aliases 只遍历 zsh 内置 ${aliases} 哈希表，
-# 而本配置的全部缩写都是 zsh-abbr session abbreviations，
-# 存放在 zsh-abbr 自己的 ABBR_REGULAR_SESSION_ABBREVIATIONS 里，
-# 两个数据源完全独立 —— 不修补时 YSU 永远检测不到任何缩写、零提醒。
-#
-# 修复方式：在 YSU 加载完成后包装 _check_aliases，
-# 先查原生 alias，再把 zsh-abbr 缩写表合并进匹配逻辑，去重后走原有 ysu_message。
-# 不改 YSU 插件源码，升级插件不会被覆盖。
-#
-# 由 lib/plugins.zsh 在 zsh-you-should-use 的 atload 回调里 source。
+# ~/.config/zsh/lib/ysu-abbr.zsh —— 让 YSU 提示可用的 abbr；但用缩写本身时不提示。
+# abbr 在 ZLE 层就把命令行改写完了，preexec 只能看到改写后的结果，所以要在
+# abbr-expand-line 里记下"这行来自哪个缩写"。该函数靠调用者作用域的 reply 传结果，
+# 包装时必须保留这个语义（不能 local reply）。
+# 本文件由 zsh-abbr 的 atload 加载：记录要尽早装，且早于 YSU 加载，
+# 所以提醒部分只在 ysu_message 已存在时执行。
 
-# 仅在 YSU 与 zsh-abbr 都已加载时启用；否则保持原生行为
-(( $+functions[_check_aliases] )) || return 0
-(( $+functions[abbr] )) || return 0
+(( $+functions[abbr-expand-line] )) || return 0
 
-# 备份 YSU 原生实现
-functions[_ysu_orig_check_aliases]=$functions[_check_aliases]
+# ── 记录：本行由哪个缩写展开而来 ──
+functions[_ysu_abbr_expand_orig]=$functions[abbr-expand-line]
+abbr-expand-line() {
+  local _ysu_linput="$1" _ysu_rc
+  _ysu_abbr_expand_orig "$@"
+  _ysu_rc=$?
+  (( _ysu_rc == 0 )) && _ysu_abbr_from="$_ysu_linput"
+  return $_ysu_rc
+}
 
-# 包装：先走原生 alias 匹配，再补一遍 abbr 缩写匹配
-_check_aliases() {
-  local typed="$1"
-  local expanded="${2:-$1}"
+# ── 判断：要不要提醒 ──
+_ysu_abbr_preexec() {
+  local typed="$1" from="$_ysu_abbr_from"
+  _ysu_abbr_from=
 
-  # 原生逻辑：处理传统 alias
-  _ysu_orig_check_aliases "$typed" "$expanded"
+  # 这行本来就是缩写展开出来的 → 用户已经用了缩写，不提醒
+  if [[ -n "$from" ]]; then
+    local word="${from[(w)-1]}"
+    local expansion="${(Q)ABBR_REGULAR_SESSION_ABBREVIATIONS[${(qqq)word}]}"
+    [[ -n "$expansion" && ( "$typed" == "$expansion" || "$typed" == "$expansion "* ) ]] && return
+  fi
 
-  # sudo 命令跳过（与原生逻辑一致）
-  [[ "$typed" = "sudo "* ]] && return
-
-  # 再查 zsh-abbr 会话缩写表
-  # 注意：zsh-abbr 对键和值都做了 ${(qqq)} 编码存储，
-  # 遍历时键是编码后的形式（所以能取到值），值取出来带引号 —— 两者都需 ${(Q)} 解引用。
-  local key value best_match="" best_match_value=""
-  local -a found
-  found=()
+  # 否则找「展开式是这条命令的前缀、且确实比缩写长」里最长的那个
+  local key value best="" best_len=0
   for key in "${(@k)ABBR_REGULAR_SESSION_ABBREVIATIONS}"; do
-    value="${(Q)ABBR_REGULAR_SESSION_ABBREVIATIONS[$key]}"
     key="${(Q)key}"
-
-    # 跳过已忽略项
-    if [[ ${YSU_IGNORED_ALIASES[(r)$key]} == "$key" ]]; then
-      continue
-    fi
-
-    if [[ "$expanded" = "$value" || "$expanded" = "$value "* ]]; then
-      # 缩写必须比完整命令短才有价值
-      if (( ${#value} > ${#key} )); then
-        found+="$key"
-        if (( ${#value} > ${#best_match_value} )); then
-          best_match="$key"
-          best_match_value="$value"
-        elif (( ${#value} == ${#best_match_value} && ${#key} < ${#best_match} )); then
-          best_match="$key"
-          best_match_value="$value"
-        fi
-      fi
-    fi
+    value="${(Q)ABBR_REGULAR_SESSION_ABBREVIATIONS[${(qqq)key}]}"
+    (( ${#value} > ${#key} )) || continue
+    [[ "$typed" == "$value" || "$typed" == "$value "* ]] || continue
+    [[ ${YSU_IGNORED_ALIASES[(r)$key]} == "$key" ]] && continue
+    (( ${#value} > best_len )) && { best="$key"; best_len=${#value}; }
   done
 
-  # 用户已经输入了缩写本身，无需提醒
-  if [[ "$typed" = "$best_match" || "$typed" = "$best_match "* ]]; then
-    return
-  fi
-
-  if [[ -n "$best_match" ]]; then
-    ysu_message "alias" "$best_match_value" "$best_match"
-    (( $+functions[_check_ysu_hardcore] )) && _check_ysu_hardcore "$best_match"
-  fi
+  [[ -n "$best" ]] || return
+  (( $+functions[ysu_message] )) || return
+  ysu_message "abbr" "${(Q)ABBR_REGULAR_SESSION_ABBREVIATIONS[${(qqq)best}]}" "$best"
+  (( $+functions[_check_ysu_hardcore] )) && _check_ysu_hardcore "$best"
 }
+
+autoload -Uz add-zsh-hook
+add-zsh-hook preexec _ysu_abbr_preexec

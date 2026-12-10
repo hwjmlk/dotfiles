@@ -1,23 +1,9 @@
-# ~/.config/zsh/lib/abbr.zsh
-# 全部「可展开命令缩写」的唯一来源。
-# 由 lib/plugins.zsh 的 zsh-abbr atload 回调加载（Turbo 延迟，wait'0'）。
-#
-# 归属约定（按结构复杂度划分，而非按符号）：
-#   · 单行、无参数校验、无条件分支的（含管道/&& 无妨） → 一律放这里（abbr）
-#     理由：abbr 展开可见、回车前可改、完整命令进 history 可搜索。
-#   · 需要参数校验、循环、交互确认、case 分支、多行逻辑的 → 一律放 functions.zsh（函数）
-# 不要在别处定义 alias —— 两者同名会导致「交互式走 abbr、脚本走 alias」的语义分叉。
-#
-# 关于 ABBR_FORCE（由 lib/plugins.zsh 在加载本文件期间临时置 1）：
-#   zsh-abbr v6 的 _abbr:util_check_command 会拒绝与「已存在命令」同名的缩写，
-#   不加 --force 就静默丢弃。于是 ls / cat / grep / find / diff / du / top / ps /
-#   fd / cc / vi / vim / dc / patch 等缩写会全部失效且无任何报错。
-#   本文件的每一条都是刻意定义的，因此加载期间统一开启 force；
-#   加载结束后复位，用户在交互式手动 abbr 时仍能收到冲突警告。
+# ~/.config/zsh/lib/abbr.zsh —— 全部可展开缩写的唯一来源（由 plugins.zsh 的 atload 加载）。
+# 归属：单行、无校验/分支的写这里；带循环、确认、case 的写 functions.zsh。别处不要再定义 alias。
+# ABBR_FORCE 在加载期间由 plugins.zsh 置 1，否则与系统命令同名的缩写（ls/cat/cc…）会被静默丢弃。
 
-if (( ! $+functions[abbr] )); then
-  return
-fi
+# 只在 zsh-abbr 已加载时运行
+(( $+functions[abbr] )) || return 0
 
 # ── Git ──
 abbr -S g=git
@@ -114,13 +100,14 @@ if (( $+commands[rg] )); then abbr -S grep='rg --hidden --follow --glob "!.git"'
 if (( $+commands[btop] )); then abbr -S top='btop'; fi
 if (( $+commands[procs] )); then abbr -S ps='procs'; fi
 
-# ── HTTP 请求（httpie）──
-if (( $+commands[http] )); then
-  abbr -S get='http GET'
-  abbr -S post='http POST'
-  abbr -S put='http PUT'
-  abbr -S patch='http PATCH'
-  abbr -S delete='http DELETE'
+# ── HTTP 请求（xh）──
+# xh 的语法是 `xh [METHOD] URL`，所以方法缩写展开成 `xh GET` 等。
+if (( $+commands[xh] )); then
+  abbr -S get='xh GET'
+  abbr -S post='xh POST'
+  abbr -S put='xh PUT'
+  abbr -S patch='xh PATCH'
+  abbr -S delete='xh DELETE'
 fi
 
 # ── 开发与网络 ──

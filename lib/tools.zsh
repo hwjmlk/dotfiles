@@ -1,10 +1,8 @@
-# ~/.config/zsh/lib/tools.zsh
-# 外部工具集成：zoxide / television / lazygit / zellij
-# 由 .zshrc source，各节内部按命令存在性与交互性守卫
+# ~/.config/zsh/lib/tools.zsh —— 外部工具集成，每节都按命令存在性与交互性守卫。
 
-# ── zoxide：目录跳转（Alt+C）──
+# zoxide：目录跳转（Alt+C）
 if [[ -o interactive ]] && (( $+commands[zoxide] )); then
-  eval "$(zoxide init zsh)"
+  _zsh_cached_init zoxide zoxide init zsh || eval "$(zoxide init zsh)"
 
   zoxide_cd() {
     local dir
@@ -16,12 +14,12 @@ if [[ -o interactive ]] && (( $+commands[zoxide] )); then
   bindkey '^[c' zoxide_cd
 fi
 
-# ── television：文件/历史选择器（Ctrl+T / Ctrl+R）──
+# television：文件/历史选择器（Ctrl+T / Ctrl+R）
 if [[ -o interactive ]] && (( $+commands[tv] )); then
-  eval "$(tv init zsh)"
+  _zsh_cached_init tv tv init zsh || eval "$(tv init zsh)"
 fi
 
-# ── lazygit：Ctrl+G 启动 ──
+# lazygit：Ctrl+G
 if [[ -o interactive ]] && (( $+commands[lazygit] )); then
   lazygit_widget() {
     BUFFER="lazygit"
@@ -31,7 +29,7 @@ if [[ -o interactive ]] && (( $+commands[lazygit] )); then
   bindkey '^G' lazygit_widget
 fi
 
-# ── zellij：Ctrl+Z 会话管理 ──
+# zellij：Ctrl+Z
 if [[ -o interactive ]] && (( $+commands[zellij] )); then
   zellij_widget() {
     if [[ -n $ZELLIJ ]]; then

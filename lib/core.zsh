@@ -1,10 +1,39 @@
-# ~/.config/zsh/lib/core.zsh
-# 核心选项、历史、目录栈、基础键位与 widget
-# 由 .zshrc source（instant prompt 之后）
+# ~/.config/zsh/lib/core.zsh —— 选项、历史、目录栈、键位与 widget。
 
-# ── 历史配置 ──
+# ── 工具 init 缓存：按二进制 mtime 失效，升级后自动重建 ──
+# 用法：_zsh_cached_init <缓存名> <生成命令...>；成功则 source 缓存，失败返回非零。
+_zsh_cached_init() {
+  local name="$1" bin
+  shift
+  bin="${commands[$1]:-}"
+  [[ -n "$bin" ]] || return 1
+  local dir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/init"
+  local file="$dir/$name.zsh"
+  [[ -d "$dir" ]] || command mkdir -p "$dir"
+
+  local key="$bin $*"
+  if zmodload -F zsh/stat b:zstat 2>/dev/null; then
+    local -a st
+    zstat -A st +mtime -- "$bin" 2>/dev/null && key+=" $st[1]"
+  fi
+
+  local head=
+  [[ -r "$file" ]] && IFS= read -r head < "$file"
+  if [[ "$head" != "# $key" ]]; then
+    local tmp="$file.$$"
+    if "$@" >|"$tmp" 2>/dev/null; then
+      { print -r -- "# $key"; command cat -- "$tmp"; } >|"$file"
+    else
+      command rm -f -- "$tmp"
+      return 1
+    fi
+    command rm -f -- "$tmp"
+  fi
+  source "$file"
+}
+
+# ── 历史 ──
 : "${XDG_STATE_HOME:=$HOME/.local/state}"
-# 加目录存在守卫：避免每次启动都 fork 一次 mkdir
 [[ -d "$XDG_STATE_HOME/zsh" ]] || command mkdir -p "$XDG_STATE_HOME/zsh"
 HISTFILE="$XDG_STATE_HOME/zsh/history"
 HISTSIZE=100000
@@ -17,9 +46,7 @@ setopt AUTO_CD AUTO_PUSHD PUSHD_IGNORE_DUPS PUSHD_SILENT PUSHD_MINUS
 setopt EXTENDED_GLOB MULTIOS
 unsetopt BEEP FLOW_CONTROL
 
-# ── 目录栈快捷键：Alt+1~9 跳到 dirs -v 的第 N 项 ──
-# 注意：不能绑到 digit-argument —— 那是「把下一个数字当重复次数」，与目录栈无关。
-# 配合 setopt AUTO_PUSHD，使用 cd +N 语义（+0 为当前目录，+1 为上一个）。
+# ── 目录栈：Alt+1~9 跳到 dirs -v 的第 N 项（不是 digit-argument）──
 for i in {1..9}; do
   eval "dirs_jump_$i() { BUFFER='cd +$i'; zle accept-line }"
   zle -N "dirs_jump_$i"
@@ -28,7 +55,6 @@ done
 unset i
 
 # ── 编辑器基础键位 ──
-# Ctrl+X Ctrl+E：在编辑器中编辑当前命令行
 autoload -Uz edit-command-line
 zle -N edit-command-line
 bindkey -M main '^X^E' edit-command-line

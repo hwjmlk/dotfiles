@@ -1,10 +1,6 @@
-# ~/.config/zsh/functions.zsh
-# 个人函数集合。由 .zshrc 最后加载（优先级最高）。
-#
-# 归属约定（按结构复杂度划分）：
-#   · 单行、无参数校验、无条件分支的 → lib/abbr.zsh（abbr）
-#   · 需要参数校验、循环、交互确认、case 分支、多行逻辑的 → 这里（函数）
-# 本文件不定义任何 alias —— 与 abbr 同名会造成「交互式走 abbr、脚本走 alias」的语义分叉。
+# ~/.config/zsh/functions.zsh —— 个人函数（最后由 .zshrc 加载）。
+# 归属：带参数校验、循环、交互确认、case 分支的写这里；单行可展开的写 lib/abbr.zsh。
+# 本文件不定义 alias（与 abbr 同名会造成交互/脚本语义分叉）。
 
 # ── 目录操作 ──
 
