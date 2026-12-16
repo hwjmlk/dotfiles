@@ -1,26 +1,33 @@
-# ~/.config/zsh/lib/plugins.zsh —— Turbo 插件（延迟加载）。提示符是 starship，不是 zinit 插件。
-
-# fzf-tab：补全菜单增强
-zinit ice wait'0' lucid
+# ~/.config/zsh/lib/plugins.zsh —— zinit 插件清单。
+# 同步加载：Turbo 在首提示符后 cd 到插件目录，
+# macOS Terminal 会把瞬时 cwd 显示在标签标题上。
+# fzf-tab：补全菜单增强。
+zinit ice lucid
 zinit light Aloxaf/fzf-tab
 
-# zsh-autosuggestions：灰色行内建议
-zinit ice wait'0a' lucid atload'_zsh_autosuggest_start'
+# zsh-autosuggestions：行内历史建议。
+zinit ice lucid atload'_zsh_autosuggest_start'
 zinit light zsh-users/zsh-autosuggestions
 
-# fast-syntax-highlighting：命令行语法高亮
-zinit ice wait'0b' lucid
+# fast-syntax-highlighting：语法高亮。
+zinit ice lucid
 zinit light zdharma-continuum/fast-syntax-highlighting
 
-# zsh-you-should-use：提醒有更短的别名可用。
+# zsh-you-should-use：提示可用的缩写/别名。
 # YSU_HARDCORE 只判断变量是否存在，设成 0 也会触发，必须 unset。
-export YSU_MESSAGE_FORMAT="%alias_type %command → %alias"
+YSU_MESSAGE_FORMAT="%alias_type %command → %alias"
 unset YSU_HARDCORE
-zinit ice wait'2' lucid
+zinit ice lucid
 zinit light MichaelAquilina/zsh-you-should-use
 
-# zsh-abbr：缩写展开。ABBR_FORCE 只在加载期间开：
-# zsh-abbr 会静默丢弃与已存在命令同名的缩写（ls/cat/cc 等），不开就永远不生效。
-zinit ice wait'0' lucid atload'ABBR_FORCE=1; source "$ZDOTDIR/lib/abbr.zsh" >/dev/null 2>&1; source "$ZDOTDIR/lib/ysu-abbr.zsh"; ABBR_FORCE=0'
+# zsh-abbr：缩写引擎与 YSU 适配。
+# ABBR_FORCE 供 abbr.zsh 回退到 abbr -S 时绕过同名命令检查。
+_zsh_load_abbrs() {
+  ABBR_FORCE=1
+  source "$ZDOTDIR/lib/abbr.zsh" >/dev/null 2>&1
+  source "$ZDOTDIR/lib/ysu-abbr.zsh"
+  ABBR_FORCE=0
+}
+zinit ice lucid atload'_zsh_load_abbrs'
 zinit light olets/zsh-abbr
-
+unfunction _zsh_load_abbrs

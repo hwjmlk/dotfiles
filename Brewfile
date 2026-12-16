@@ -1,4 +1,4 @@
-# Homebrew bundle：本仓库引用的命令行工具。注意 difftastic/p7zip 还被 ~/.gitconfig 与 extract() 使用。
+# difftastic/p7zip 还被 ~/.gitconfig 与 extract() 使用。
 brew "bat"
 brew "delta"
 brew "difftastic"

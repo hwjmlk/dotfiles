@@ -1,5 +1,5 @@
-# 复制为 local.zsh 后填真实值；local.zsh 已 gitignore，不入库。
-# 由 .zshenv 加载：每个 zsh 进程都能读到，所以不得产生输出、不得调用外部命令。
+# 复制为 local.zsh 后填写；local.zsh 不入库。
+# 由 .zshenv 在所有 zsh 进程中加载：不得产生输出，也不得调用外部命令。
 
 # export TAVILY_API_KEY='<FILL: https://app.tavily.com>'
 # export OPENROUTER_API_KEY='<FILL: https://openrouter.ai/settings/keys>'

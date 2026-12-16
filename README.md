@@ -18,9 +18,9 @@
 │                  → plugins → tools → functions → starship
 ├── starship.toml  提示符配置（~/.config/starship.toml 软链到此，仓库为唯一来源）
 └── lib/
-    ├── core.zsh        选项、历史、目录栈、全部键位与 widget
+    ├── core.zsh        核心选项、历史、目录栈、通用键位与基础 widget
     ├── completion.zsh  补全系统（carapace、fzf-tab、zicompinit）
-    ├── plugins.zsh     zinit Turbo 插件
+    ├── plugins.zsh     zinit 插件（当前同步加载，见文件内注释）
     ├── abbr.zsh        全部可展开缩写（唯一来源）
     ├── hooks.zsh       mise activate / direnv hook（外部命令，仅交互）
     ├── ysu-abbr.zsh    YSU wrapper（让 YSU 检测 zsh-abbr 缩写）
@@ -34,11 +34,18 @@ IDE 集成终端、子 shell、脚本全部会丢失这些变量 —— 而 `fpa
 连登录 shell 派生的子 shell 都会丢掉 Homebrew 补全目录与 mise 的 `chpwd` hook。
 
 把这些幂等、无外部命令的设置全部放进 `.zshenv` 后，**登录与非登录 shell 行为完全一致**，
-这类缺陷从架构上消失。实测启动耗时也因此趋同（登录 216ms / 非登录 211ms）。
+这类缺陷从架构上消失。实测启动耗时也随之趋同（登录/非登录基本一致；当前约 0.12–0.13s，见下文「启动优化」）。
 
 需要外部命令的 `mise activate` 与 `direnv hook` 不能放 `.zshenv`（脚本每次启动都要读），
 放进 `lib/hooks.zsh`，由 `.zshrc` 注册的一次性 `precmd` 钩子在首个 prompt 后加载。
 mise shims 已由 `.zshenv` 放进 PATH，所以脚本不依赖 hook 也能用到 mise 管理的运行时。
+
+> **NO_GLOBAL_RCS 的副作用**：`.zshenv` 用 `setopt NO_GLOBAL_RCS` 阻止 macOS 的 `/etc/zprofile` 重排 PATH，
+> 但这也跳过了 `/etc/zshrc` 与 `/etc/zshrc_Apple_Terminal`。
+> `lib/core.zsh` 已补回 `disable log`（否则 zsh 内建 `log` 会遮蔽 `/usr/bin/log`）、
+> `COMBINING_CHARS` 以及 terminfo 的 Home/End 绑定；
+> `.zshrc` 在 `TERM_PROGRAM` 有对应系统文件时会主动 `source /etc/zshrc_$TERM_PROGRAM`
+> （macOS 下即 Apple Terminal 的 OSC 7 / 会话恢复集成）。
 
 ## 启动链路
 
@@ -48,7 +55,7 @@ mise shims 已由 `.zshenv` 放进 PATH，所以脚本不依赖 hook 也能用�
                     ├─ zinit 引导
                     ├─ lib/hooks.zsh（首个 prompt 后一次性加载：mise + direnv）
                     ├─ lib/core.zsh → completion.zsh
-                    ├─ lib/plugins.zsh（Turbo 延迟加载，首提示符后）
+                    ├─ lib/plugins.zsh（同步加载，避免 Turbo 的 cwd 闪烁）
                     ├─ lib/tools.zsh（各节按命令存在性守卫）
                     ├─ functions.zsh
                     └─ starship 初始化（eval "$(starship init zsh --print-full-init)"）
@@ -65,16 +72,17 @@ mise shims 已由 `.zshenv` 放进 PATH，所以脚本不依赖 hook 也能用�
 交互式走 abbr 展开、脚本走 alias 展开，会造成静默的语义分叉。
 
 > **关键机制**：`zsh-abbr` v6 的 `_abbr:util_check_command` 会**静默拒绝**与已存在命令
-> 同名的缩写（`ls`/`cat`/`grep`/`find`/`diff`/`du`/`top`/`ps`/`fd`/`cc`/`vi`/`vim` 等），
-> 不加 `--force` 就永远不生效且无任何报错。`lib/plugins.zsh` 在加载 `lib/abbr.zsh`
-> 期间临时置 `ABBR_FORCE=1`，加载完立即复位 —— 这样配置文件里的缩写全部生效，
-> 而你手动执行 `abbr` 时仍能收到冲突警告。
+> 同名的缩写（`ls`/`cat`/`grep`/`find`/`diff`/`du`/`top`/`ps`/`fd`/`cc`/`vi`/`vim` 等）。
+> `lib/abbr.zsh` 优先直接写入 zsh-abbr 的 session 字典（避开 v6.5 每次 `abbr -S` 触发
+> job-queue pop 的启动开销）；若该内部变量不可用，则回退到 `abbr -S`，
+> 此时依赖 `lib/plugins.zsh` 在加载期间临时置 `ABBR_FORCE=1`，加载完立即复位。
+> 这样配置文件里的缩写全部生效，而你手动执行 `abbr` 时仍能收到冲突警告。
 
 ## 日常用法
 
 | 命令 | 作用 |
 |---|---|
-| `reload`（abbr） | `exec zsh -l`，重载配置 |
+| `reload`（abbr） | `exec zsh`，重载配置 |
 | `take <目录>...` | 创建全部目录并进入最后一级 |
 | `y [目录或查询]` | yazi；查询参数先走 zoxide，不改父 shell 目录 |
 | `vf` | 用 Television 选文件，Neovim 打开 |
@@ -93,9 +101,10 @@ mise shims 已由 `.zshenv` 放进 PATH，所以脚本不依赖 hook 也能用�
 | `zshdiag`（abbr） | 输出 zinit report 与状态 |
 | `meminfo` / `diskinfo` | 内存 / 磁盘信息 |
 
-Git 缩写（`g`/`gs`/`gss`/`gco`/`gpl`/`gps` 等）、命令替代（`ls`→eza、`cat`→bat、
-`grep`→rg、`find`→fd、`diff`→delta、`du`→dust、`top`→btop、`ps`→procs）
-全部在 `lib/abbr.zsh`。
+Git 缩写（`g`/`gs`/`gss`/`gco`/`gpl`/`gps` 等）、`ls`/`cat` 的默认参数，以及
+`d`/`dc`/`zj`/`mi`/`uv*` 等同类命令缩写全部在 `lib/abbr.zsh`。
+**不遮蔽** CLI 参数不兼容的系统命令：`rg`/`fd`/`dust`/`delta`/`procs`/`btop` 直接使用即可
+（否则 `grep -rn` 会变成 `rg -r n` 静默替换文本，`find -name`/`du -sh`/`diff -u` 会报错）。
 
 ### 提示符
 
@@ -107,7 +116,12 @@ Git 缩写（`g`/`gs`/`gss`/`gco`/`gpl`/`gps` 等）、命令替代（`ls`→eza
 
 **启动优化**：zoxide / tv / starship 的 init 输出缓存在 `~/.cache/zsh/init/`
 （按二进制 mtime 失效，升级后自动重建）；`compinit` 用 `-C` 跳过 compaudit 的目录权限审计。
-实测交互启动约 50–60ms（优化前 ~108ms）。
+
+当前实测交互启动约 **0.12–0.13s**（随机器负载略有波动）。`lib/abbr.zsh` 的上百个缩写
+最初逐个调用 `abbr -S` 会占约 0.2s（zsh-abbr v6.5 的 session scope 仍会触发 job-queue pop）；
+现在改为直接写入 session 字典（保留 `abbr -S` 回退路径），启动已降至与无 abbr 时相当。
+
+需要定位启动耗时可用：`ZSH_PROFILE=1 zsh -i -c zprof`。
 
 ## 安装
 
@@ -122,6 +136,9 @@ git clone <repo> ~/.config/zsh
 
 脚本会软链 `~/.zshenv` 与 `~/.zshrc`（以及 `~/.config/starship.toml`）、创建 `local.zsh`、
 安装 Brewfile 工具与 mise 工具、获取 zinit 并预热插件缓存，最后验证 `ZDOTDIR` 交接并跑 smoke。
+
+> `mise.toml` 只声明仓库自己需要的 `shuck`；node/python/go/java 等运行时版本由全局
+> `~/.config/mise/config.toml` 管理，`install.sh` 不再顺带安装整套运行环境。
 
 > 脚本**不对核心配置做 `zcompile`**。实测：zsh 在 `source` 某文件时，只要同名源文件存在
 > 就一定读源文件，不会因 `.zwc` 更新而改用 `.zwc`；删掉源文件后 `source` 直接报错。
@@ -146,23 +163,20 @@ mise run fmt     # shfmt -d .（只报告，不改写）
 
 smoke 测试覆盖：文件与语法完整性、**三种 shell 的 PATH/fpath/EDITOR 一致性**、
 mise hook 恰好注册一次、zoxide 只初始化一次、`Alt+1` 目录栈绑定、
-**与系统命令同名的缩写必须生效**（防 `ABBR_FORCE` 回归）。
-工具缺失只 WARN 不 FAIL —— 配置对这些工具都是条件加载的。
+**与系统命令同名的缩写必须生效**（防 `ABBR_FORCE` 回归）、abbr 展开结果、
+`NO_GLOBAL_RCS` 下 `log` 不被内建遮蔽、`zinit` 缺失时的降级启动、交互启动无 stderr 输出，
+以及 `meminfo`/`bak`/`take`/`compress`/`extract`/`ginit` 的行为回归。
+工具缺失一般只 WARN 不 FAIL —— 配置中的缩写与 smoke 的交互状态断言都已按工具存在性条件加载。
 
 ## 缩写与命令替代速查
 
-### 命令替代（仅在对应工具存在时定义）
+### 参数默认缩写（仅在对应工具存在时定义）
 
 | 原命令 | 替代 | 工具 |
 |---|---|---|
 | `ls` `ll` `la` `l` `lt` `tree` `lta` | 常用参数版 | eza |
 | `cat` `catn` `bhead` `btail` | `bat` 各风格 | bat |
-| `grep` | `rg --hidden --follow --glob "!.git"` | ripgrep |
-| `find` / `fd` | `fd` / `fd --hidden --follow --exclude .git` | fd |
-| `diff` | `delta` | delta |
-| `du` | `dust` | dust |
-| `top` | `btop` | btop |
-| `ps` | `procs` | procs |
+| `fd` | `fd --hidden --follow --exclude .git` | fd |
 | `get` `post` `put` `patch` `delete` | `xh GET` 等方法缩写 | xh |
 | `lg` / `lzd` | `lazygit` / `lazydocker` | 对应工具 |
 | `d` `dc` `dps` `dpsa` `dlog` `dexec` `dprune` `dimg` | docker 系列 | docker |
@@ -182,6 +196,7 @@ mise hook 恰好注册一次、zoxide 只初始化一次、`Alt+1` 目录栈绑�
 
 | 键位 | 功能 | 来源 |
 |---|---|---|
+| `Ctrl+A` / `Ctrl+E` | 行首 / 行尾（⌘← / ⌘→ 被终端映射成 ^A/^E 时同样生效） | `core.zsh` 的 `bindkey -e` |
 | `Tab` | 补全菜单（底部搜索框 + 预览） | fzf-tab |
 | `Ctrl+P` / `Ctrl+N` | 历史前缀搜索 | core.zsh |
 | `Ctrl+R` | 交互式历史搜索 | Television |
@@ -204,7 +219,8 @@ mise hook 恰好注册一次、zoxide 只初始化一次、`Alt+1` 目录栈绑�
 
 ## 插件一览
 
-全部由 zinit 管理（`lib/plugins.zsh`），均 Turbo 延迟加载。
+全部由 zinit 管理（`lib/plugins.zsh`）；当前**同步加载**（原因：Turbo 在首提示符后 `cd` 到插件目录，
+macOS Terminal 会把这个瞬时 cwd 显示在标签标题上）。
 
 | 插件 | 作用 | 你该怎么用 |
 |---|---|---|
@@ -238,13 +254,14 @@ starship 的初始化在 `.zshrc` 末尾（`eval "$(starship init zsh --print-fu
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| 缩写敲了没反应（如 `ls`/`cat`/`grep`） | `zsh-abbr` 默认拒绝与已存在命令同名的缩写 | 确认 `lib/plugins.zsh` 的 `atload` 里有 `ABBR_FORCE=1`；smoke 会断言此项 |
+| 缩写敲了没反应（如 `ls`/`cat`） | `zsh-abbr` 默认拒绝与已存在命令同名的缩写；或 abbr 文件未加载 | 确认 `lib/abbr.zsh` 已加载；若走 `abbr -S` 回退路径，检查 `lib/plugins.zsh` 的 `ABBR_FORCE=1`；smoke 会断言 |
 | `Ctrl+T` / `Ctrl+R` 无反应 | Television 未装或初始化失败 | `brew list television`；检查 `tv init zsh` |
 | `vf` 无反应 | 非 TTY 下 Television 无法交互 | 在真终端运行（注意：`vf` 是函数；abbr 里已改名 `vfn`） |
 | 提示符退回默认 | starship 未初始化 | `command -v starship`；检查 `~/.config/starship.toml` 软链与 `.zshrc` 第 8 节 |
 | `y <查询>` 不开目录 | zoxide 未装或查询无结果 | `command -v zoxide`、`zoxide query -- <查询>` |
 | 系统命令找不到 | 继承 PATH 为空 | `.zshenv` 已有系统目录兜底 |
 | 本机环境变量未生效 | 写错文件 | 只写 `local.zsh`，由 `.zshenv` 加载，重开任意 shell |
-| 启动慢 | 同步插件增多 | 确认 `zinit ice` 都带 `wait`；`zsh-abbr` 同步加载会占 250ms |
+| 启动慢 | 插件/补全/init 缓存或 abbr 定义回退到 `abbr -S` | 用 `zprof` 定位；当前正常约 0.12–0.13s；升级 zsh-abbr 后若缩写失效，检查 `lib/abbr.zsh` 的直接字典路径并回退 |
 | 改了配置没生效 | 改了 `~/` 下的同名文件 | zsh 只读 `$ZDOTDIR` 下的版本；家目录入口是软链 |
+| ⌘← 插入一个 `^A`，跳不到行首 | `EDITOR=nvim` 让 zsh 把 `main` 键位切成 vi 风格，`^A` 变成 self-insert | `core.zsh` 开头的 `bindkey -e` 未生效；用 `bindkey -M main "^A"` 验证应为 `beginning-of-line` |
 | lint 报错 | shuck 配置或代码问题 | `mise run lint`；ShellCheck 不支持 Zsh |

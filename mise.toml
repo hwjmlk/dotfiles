@@ -1,18 +1,10 @@
-# mise 声明：shuck 是 lint 门禁，固定在仓库内安装，不污染全局。
+# 只声明仓库门禁工具；运行时版本统一由全局 ~/.config/mise/config.toml 管理。
 [tools]
 "aqua:ewhauser/shuck" = "latest"
-
-# 运行时默认版本（项目级 .mise.toml 优先）
-"node" = "lts"
-"python" = "3.12"
-"go" = "latest"
-"java" = "21"
-"bun" = "latest"
-"deno" = "latest"
 
 [tasks]
 lint = "shuck check"
 test = "ZDOTDIR=$PWD zsh test/smoke.zsh"
-# 只报告不改写：shfmt 会把单行守卫拆成多行，跑 -w 会造成大面积无关 diff。
+# 只报告不改写：shfmt 会把单行守卫拆成多行，-w 会造成大面积无关 diff。
 fmt = "shfmt -d ."
 deps_update = "mise upgrade && mise prune"

@@ -1,7 +1,7 @@
-# ~/.config/zsh/lib/core.zsh —— 选项、历史、目录栈、键位与 widget。
+# ~/.config/zsh/lib/core.zsh —— 核心选项、历史、键位与基础 widget。
 
-# ── 工具 init 缓存：按二进制 mtime 失效，升级后自动重建 ──
-# 用法：_zsh_cached_init <缓存名> <生成命令...>；成功则 source 缓存，失败返回非零。
+# ── init 缓存 ──
+# 按二进制 mtime 缓存外部命令的 init 输出，升级后自动重建。
 _zsh_cached_init() {
   local name="$1" bin
   shift
@@ -21,13 +21,12 @@ _zsh_cached_init() {
   [[ -r "$file" ]] && IFS= read -r head < "$file"
   if [[ "$head" != "# $key" ]]; then
     local tmp="$file.$$"
-    if "$@" >|"$tmp" 2>/dev/null; then
-      { print -r -- "# $key"; command cat -- "$tmp"; } >|"$file"
+    if { print -r -- "# $key"; "$@"; } >|"$tmp" 2>/dev/null; then
+      command mv -f -- "$tmp" "$file" || { command rm -f -- "$tmp"; return 1 }
     else
       command rm -f -- "$tmp"
       return 1
     fi
-    command rm -f -- "$tmp"
   fi
   source "$file"
 }
@@ -38,47 +37,55 @@ _zsh_cached_init() {
 HISTFILE="$XDG_STATE_HOME/zsh/history"
 HISTSIZE=100000
 SAVEHIST=100000
-setopt APPEND_HISTORY EXTENDED_HISTORY HIST_IGNORE_ALL_DUPS HIST_IGNORE_SPACE HIST_REDUCE_BLANKS SHARE_HISTORY INTERACTIVE_COMMENTS
+setopt APPEND_HISTORY EXTENDED_HISTORY HIST_FCNTL_LOCK
+setopt HIST_IGNORE_ALL_DUPS HIST_IGNORE_SPACE HIST_REDUCE_BLANKS
+setopt SHARE_HISTORY INTERACTIVE_COMMENTS
 unsetopt CORRECT CORRECT_ALL
 
-# ── 通用选项 ──
+# ── 选项 ──
 setopt AUTO_CD AUTO_PUSHD PUSHD_IGNORE_DUPS PUSHD_SILENT PUSHD_MINUS
 setopt EXTENDED_GLOB MULTIOS
 unsetopt BEEP FLOW_CONTROL
 
-# ── 目录栈：Alt+1~9 跳到 dirs -v 的第 N 项（不是 digit-argument）──
-for i in {1..9}; do
-  eval "dirs_jump_$i() { BUFFER='cd +$i'; zle accept-line }"
-  zle -N "dirs_jump_$i"
-  bindkey "^[${i}" "dirs_jump_$i"
-done
-unset i
+# NO_GLOBAL_RCS 跳过 /etc/zshrc：补回 disable log（否则遮蔽 /usr/bin/log）与 COMBINING_CHARS。
+disable log
+setopt COMBINING_CHARS
 
-# ── 编辑器基础键位 ──
+# ── 键位 ──
+# EDITOR 含 "vi" 时 zsh 会切到 vi keymap，使 ^A/^E 变成 self-insert；显式重置为 emacs。
+bindkey -e
+
+# Alt+1~9 跳到目录栈而非 digit-argument。
+for _zsh_i in {1..9}; do
+  eval "dirs_jump_$_zsh_i() { BUFFER='cd +$_zsh_i'; zle accept-line }"
+  zle -N "dirs_jump_$_zsh_i"
+  bindkey "^[${_zsh_i}" "dirs_jump_$_zsh_i"
+done
+unset _zsh_i
+
 autoload -Uz edit-command-line
 zle -N edit-command-line
 bindkey -M main '^X^E' edit-command-line
 
-# Alt+.：插入上一命令最后一个参数
 bindkey '^[.' insert-last-word
-
-# Alt+b / Alt+f：单词后退/前进
 bindkey '^[b' backward-word
 bindkey '^[f' forward-word
 
-# Home / End：行首/行尾
+# terminfo 覆盖不同终端的 Home/End 序列。
 bindkey '^[[H' beginning-of-line
 bindkey '^[[F' end-of-line
+[[ -n ${terminfo[khome]:-} ]] && bindkey -- "${terminfo[khome]}" beginning-of-line
+[[ -n ${terminfo[kend]:-} ]] && bindkey -- "${terminfo[kend]}" end-of-line
 
-# Ctrl+X Ctrl+X：交换光标与标记
 bindkey '^X^X' exchange-point-and-mark
 
-# ── 历史搜索：Ctrl+P/Ctrl+N 前缀匹配 ──
 bindkey '^P' history-beginning-search-backward
 bindkey '^N' history-beginning-search-forward
 
-# ── Ctrl+X Ctrl+F：用 Television 选文件并打开 ──
+# ── widget ──
+# Ctrl+X Ctrl+F：选文件并打开。
 edit_file_widget() {
+  (( $+commands[tv] )) || { zle -M '未安装 tv'; return 1 }
   local file
   file=$(command tv files) || return
   [[ -n "$file" ]] && BUFFER="${EDITOR:-nvim} ${(q)file}" && zle accept-line
@@ -86,18 +93,17 @@ edit_file_widget() {
 zle -N edit_file_widget
 bindkey '^X^F' edit_file_widget
 
-# ── Ctrl+X Ctrl+R：重新加载 zsh 配置 ──
+# Ctrl+X Ctrl+R：重载配置。
 reload_zsh_widget() {
-  BUFFER="exec zsh -l"
+  BUFFER="exec zsh"
   zle accept-line
 }
 zle -N reload_zsh_widget
 bindkey '^X^R' reload_zsh_widget
 
-# ── Alt+Enter：在新行执行当前命令（保留当前行）──
 bindkey '^[^M' accept-and-hold
 
-# ── Ctrl+X Ctrl+C：复制当前命令到剪贴板 ──
+# Ctrl+X Ctrl+C：复制当前命令。
 copy_cmd_widget() {
   print -rn -- "$BUFFER" | pbcopy
   zle -M "已复制到剪贴板：$BUFFER"
@@ -105,7 +111,7 @@ copy_cmd_widget() {
 zle -N copy_cmd_widget
 bindkey '^X^C' copy_cmd_widget
 
-# ── Ctrl+X Ctrl+V：粘贴剪贴板 ──
+# Ctrl+X Ctrl+V：粘贴剪贴板。
 paste_cmd_widget() {
   LBUFFER+=$(pbpaste)
 }

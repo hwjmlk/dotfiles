@@ -1,7 +1,8 @@
-# ~/.config/zsh/lib/tools.zsh —— 外部工具集成，每节都按命令存在性与交互性守卫。
+# ~/.config/zsh/lib/tools.zsh —— 外部工具集成。
+[[ -o interactive ]] || return
 
-# zoxide：目录跳转（Alt+C）
-if [[ -o interactive ]] && (( $+commands[zoxide] )); then
+# zoxide：Alt+C 目录跳转。
+if (( $+commands[zoxide] )); then
   _zsh_cached_init zoxide zoxide init zsh || eval "$(zoxide init zsh)"
 
   zoxide_cd() {
@@ -14,13 +15,13 @@ if [[ -o interactive ]] && (( $+commands[zoxide] )); then
   bindkey '^[c' zoxide_cd
 fi
 
-# television：文件/历史选择器（Ctrl+T / Ctrl+R）
-if [[ -o interactive ]] && (( $+commands[tv] )); then
+# television：Ctrl+T / Ctrl+R。
+if (( $+commands[tv] )); then
   _zsh_cached_init tv tv init zsh || eval "$(tv init zsh)"
 fi
 
-# lazygit：Ctrl+G
-if [[ -o interactive ]] && (( $+commands[lazygit] )); then
+# lazygit：Ctrl+G。
+if (( $+commands[lazygit] )); then
   lazygit_widget() {
     BUFFER="lazygit"
     zle accept-line
@@ -29,8 +30,8 @@ if [[ -o interactive ]] && (( $+commands[lazygit] )); then
   bindkey '^G' lazygit_widget
 fi
 
-# zellij：Ctrl+Z
-if [[ -o interactive ]] && (( $+commands[zellij] )); then
+# zellij：Ctrl+Z。
+if (( $+commands[zellij] )); then
   zellij_widget() {
     if [[ -n $ZELLIJ ]]; then
       BUFFER="zellij action toggle-floating-panes"

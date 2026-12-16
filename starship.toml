@@ -1,5 +1,4 @@
-# ~/.config/zsh/starship.toml
-
+# 提示符配置（~/.config/starship.toml 是指向本文件的软链）。
 add_newline = false
 command_timeout = 2000
 format = "$directory$git_branch$character"

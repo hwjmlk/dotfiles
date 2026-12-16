@@ -1,4 +1,4 @@
-# 只忽略本机私有状态与工具缓存。
+# 本机私有配置与工具缓存。
 local.zsh
 .DS_Store
 .workbuddy/

@@ -1,26 +1,28 @@
-# ~/.config/zsh/lib/completion.zsh —— 补全初始化（zinit completions、carapace、fzf-tab）。
+# ~/.config/zsh/lib/completion.zsh —— 补全、carapace 与 fzf-tab 配置。
 
-# 补全缓存
-[[ -d "${XDG_CACHE_HOME:-$HOME/.cache}/zsh" ]] || mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+# ── 基础设置 ──
+[[ -d "${XDG_CACHE_HOME:-$HOME/.cache}/zsh" ]] || command mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
 zstyle ':completion:*' cache-path "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/.zcompcache"
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' 'r:|[._-]=* r:|=*'
 zstyle ':fzf-tab:*' fzf-flags --height=60% --border
+setopt ALWAYS_TO_END COMPLETE_IN_WORD
 
-# 按需生成的补全脚本目录
+typeset -gU fpath
 compdir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/completions"
-[[ -d "$compdir" ]] || mkdir -p "$compdir"
+[[ -d "$compdir" ]] || command mkdir -p "$compdir"
 fpath=("$compdir" $fpath)
 
+# ── zinit 补全插件 ──
 autoload -Uz _zinit
-zinit ice lucid nocompletions
-zinit light zsh-users/zsh-completions
-
-# carapace 的补全函数由 Homebrew 提供（经 .zshenv 的 fpath）
-if (( $+commands[carapace] )); then
-  zstyle ':completion:*' format $'\e[2;37m-- %d --\e[0m'
-  zstyle ':completion:*:git:*' group-order 'main commands' 'alias commands' 'external commands'
+if (( $+functions[zinit] )); then
+  zinit ice lucid nocompletions
+  zinit light zsh-users/zsh-completions
 fi
 
-# fzf-tab 样式与预览
+# ── 样式与预览 ──
+zstyle ':completion:*' format $'\e[2;37m-- %d --\e[0m'
+zstyle ':completion:*:git:*' group-order 'main commands' 'alias commands' 'external commands'
+
 zstyle ':fzf-tab:*' switch-group ',' '.'
 zstyle ':fzf-tab:*' prefix ''
 zstyle ':fzf-tab:*' continuous-trigger '/'
@@ -30,21 +32,32 @@ zstyle ':fzf-tab:complete:git-checkout:*' fzf-preview 'git log --oneline --graph
 zstyle ':fzf-tab:complete:git-diff:*' fzf-preview 'git diff --color=always $word'
 zstyle ':fzf-tab:complete:*:*' fzf-preview 'bat --color=always --style=plain --paging=never $realpath 2>/dev/null || eza -1 --color=always --icons=auto $realpath 2>/dev/null'
 
-zicompinit
-zicdreplay
-(( ${+_comps} )) && _comps["zinit"]=_zinit
-
-# menuselect keymap 要等 compinit 之后才存在
-if (( $+commands[carapace] )); then
-  bindkey -M menuselect '^[^M' .accept-line 2>/dev/null
-fi
-
-# 没有 carapace 时，逐个生成常用命令的补全
+# ── compinit ──
+# 须在 compinit 之前生成，本次启动才会纳入。
 if (( ! $+commands[carapace] )); then
-  for cmd in mise uv docker kubectl gh; do
-    (( $+commands[$cmd] )) || continue
-    [[ -s "$compdir/_$cmd" ]] && continue
-    $cmd completion zsh > "$compdir/_$cmd" 2>/dev/null &
+  for _zsh_cmd in mise uv docker kubectl gh; do
+    (( $+commands[$_zsh_cmd] )) || continue
+    [[ -s "$compdir/_$_zsh_cmd" ]] && continue
+    _zsh_tmp="$compdir/_$_zsh_cmd.$$"
+    if "$_zsh_cmd" completion zsh >|"$_zsh_tmp" 2>/dev/null; then
+      command mv -f -- "$_zsh_tmp" "$compdir/_$_zsh_cmd"
+    else
+      command rm -f -- "$_zsh_tmp"
+    fi
   done
-  wait
+  unset _zsh_cmd _zsh_tmp
 fi
+
+if (( $+functions[zinit] )); then
+  zicompinit
+  zicdreplay
+  (( ${+_comps} )) && _comps["zinit"]=_zinit
+else
+  autoload -Uz compinit
+  compinit -C
+fi
+
+# menuselect keymap 在 compinit 之后才存在。
+bindkey -M menuselect '^[^M' .accept-line 2>/dev/null
+
+unset compdir

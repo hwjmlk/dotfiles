@@ -13,9 +13,9 @@
 ├── starship.toml                 ← starship 提示符配置（家目录同名文件为软链）
 ├── functions.zsh                 ← 全部个人函数（不含任何 alias）
 ├── lib/                          ← 模块化配置片段
-│   ├── core.zsh                  ← 选项、历史、目录栈、全部键位与 widget
+│   ├── core.zsh                  ← 核心选项、历史、目录栈、通用键位与基础 widget
 │   ├── completion.zsh            ← 补全初始化（carapace、fzf-tab）
-│   ├── plugins.zsh               ← Turbo 插件
+│   ├── plugins.zsh               ← 插件加载（当前同步加载，见文件注释）
 │   ├── abbr.zsh                  ← 全部可展开缩写（唯一来源）
 │   ├── hooks.zsh                 ← mise activate / direnv hook（首个 prompt 后一次性加载）
 │   ├── ysu-abbr.zsh              ← YSU wrapper（检测 abbr 缩写；抑制自指提醒）
@@ -37,10 +37,10 @@
 - **职责边界**：
   - `.zshenv` — 所有 zsh 进程。XDG/ZDOTDIR/PATH/fpath/EDITOR/工具 XDG 落点/`local.zsh`。
     **硬约束：零外部命令、零输出、幂等**
-  - `.zshrc` — 仅交互体验。历史、插件、提示符、键位、函数、Turbo 延迟加载
+  - `.zshrc` — 仅交互体验。历史、插件、提示符、键位、函数（当前同步加载，见 `lib/plugins.zsh`）
   - `lib/hooks.zsh` — 需要外部命令的 hook（mise activate、direnv），仅交互，首个 prompt 后加载
 - **Apple Silicon 固定**：PATH 硬编码 `/opt/homebrew`，无跨平台兼容层
-- **Turbo 优先**：非核心插件全走 `zinit ice wait`
+- **同步插件优先**：为避免 Turbo 延迟加载期间 `cd` 导致终端标题闪烁，当前插件同步加载（见 `lib/plugins.zsh`）
 - **缩写/函数单一归属**：可展开的归 `lib/abbr.zsh`，含控制流的归 `functions.zsh`
 
 ## 变更约束
