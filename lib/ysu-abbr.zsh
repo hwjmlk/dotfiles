@@ -3,15 +3,16 @@
 # 所以包装 abbr-expand-line 记住来源。
 # 该函数靠调用者作用域的 reply 传结果，包装时必须保留（不能 local reply）。
 (( $+functions[abbr-expand-line] )) || return 0
-
-# 记录本行由哪个缩写展开而来。
-functions[_ysu_abbr_expand_orig]=$functions[abbr-expand-line]
-abbr-expand-line() {
-  local _ysu_linput="$1" _ysu_rc
-  _ysu_abbr_expand_orig "$@"
-  _ysu_rc=$?
-  (( _ysu_rc == 0 )) && _ysu_abbr_from="$_ysu_linput"
-  return $_ysu_rc
+# 包装只做一次：重复 source 时 abbr-expand-line 已是 wrapper，再包会自引用递归。
+(( $+functions[_ysu_abbr_expand_orig] )) || {
+  functions[_ysu_abbr_expand_orig]=$functions[abbr-expand-line]
+  abbr-expand-line() {
+    local _ysu_linput="$1" _ysu_rc
+    _ysu_abbr_expand_orig "$@"
+    _ysu_rc=$?
+    (( _ysu_rc == 0 )) && _ysu_abbr_from="$_ysu_linput"
+    return $_ysu_rc
+  }
 }
 
 # 判断是否应该提示更短缩写。

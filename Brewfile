@@ -1,41 +1,65 @@
-# difftastic/p7zip 还被 ~/.gitconfig 与 extract() 使用。
+# 系统工具由 Homebrew 管理；语言运行时（node/python/java/bun/deno/uv 等）
+# 由 ~/.config/mise/config.toml 管理，不在此声明。
+
+# ── 终端与文件浏览 ──
 brew "bat"
-brew "delta"
-brew "difftastic"
-brew "dust"
 brew "eza"
-
-brew "carapace"
-
-brew "television"
 brew "fd"
 brew "ripgrep"
-brew "gh"
-brew "git"
-brew "lazygit"
+brew "fzf"
+brew "television"
+brew "yazi"
+brew "zoxide"
+brew "ov"
+brew "moor"
+brew "procs"
+brew "btop"
 
+# ── Git ──
+brew "git"
+brew "git-delta"
+brew "difftastic"
+brew "gh"
+brew "lazygit"
+brew "lazydocker"
+
+# ── 终端复用 ──
+brew "zellij"
+
+# ── 提示符与补全 ──
+brew "starship"
+brew "carapace"
+
+# ── 运行时与开发环境 ──
 brew "mise"
 brew "neovim"
-brew "tlrc"
-brew "uv"
 brew "direnv"
+brew "tlrc"
 
-brew "starship"
-brew "fzf"
-brew "yazi"
-brew "zellij"
-brew "zoxide"
-
-brew "btop"
-brew "procs"
-
-brew "fastfetch"
-brew "xh"
-brew "jq"
+# ── 数据处理 ──
+brew "jaq"
 brew "yq"
-brew "unzip"
+
+# ── 网络 ──
+brew "xh"
+brew "wget"
+
+# ── 容器 ──
+brew "colima"
+brew "docker"
+
+# ── 归档与压缩 ──
 brew "p7zip"
+brew "unzip"
+
+# ── 磁盘与 GNU 核心工具 ──
+brew "dust"
 brew "coreutils"
 brew "gnu-sed"
 brew "gnu-tar"
+
+# ── 工具 ──
+brew "mole"
+brew "duti"
+brew "fastfetch"
 brew "shfmt"

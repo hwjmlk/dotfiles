@@ -47,12 +47,13 @@ prefetch_runtime() {
   command cp -- "$repo_dir/.zshenv" "$repo_dir/.zshrc" \
     "$repo_dir/functions.zsh" "$cfg/" 2>/dev/null || true
   command cp -r "$repo_dir/lib" "$cfg/" 2>/dev/null || true
-  # 不带 local.zsh（本机私设）；starship 从家目录软链读配置。
+  # 不带 local.zsh（本机私设）；starship 配置由 STARSHIP_CONFIG 指向仓库。
+  # Turbo 插件只在首屏 prompt 渲染时加载，必须在 PTY 里跑完整交互 shell。
   if command -v script >/dev/null 2>&1; then
-    command script -q /dev/null env \
+    { sleep 1; print -r -- 'exit'; } | command script -q /dev/null env \
       ZDOTDIR="$cfg" XDG_CONFIG_HOME="$config_home" XDG_DATA_HOME="$data_home" \
       XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$cache_home" \
-      zsh -i -c exit >>"$tmp/prefetch.log" 2>&1
+      zsh -i >>"$tmp/prefetch.log" 2>&1
   else
     env \
       ZDOTDIR="$cfg" XDG_CONFIG_HOME="$config_home" XDG_DATA_HOME="$data_home" \
@@ -78,38 +79,18 @@ if ((! DRY_RUN)); then
   }
 fi
 
-# ── 链接入口文件 ──
+# ── 家目录入口 ──
+# ZDOTDIR 由 ~/.zshenv 接管，其余家目录文件不参与启动。
 print -r -- "链接入口文件…"
-link_failed=0
-for rcfile in .zshenv .zshrc; do
-  target="$HOME/$rcfile"
-  source_file="$repo_dir/$rcfile"
-  if [[ -L "$target" && -e "$target" && "$target:A" == "$source_file:A" ]]; then
-    print -r -- "  ✓ $rcfile 已正确链接"
-  elif [[ ! -e "$target" && ! -L "$target" ]]; then
-    run ln -s "$source_file" "$target" && { ((DRY_RUN)) || print -r -- "  → 已链接 $rcfile"; }
-  else
-    print -u2 -r -- "  ⚠ 保留现有 $target（手动处理）"
-    [[ $rcfile == .zshenv ]] && link_failed=1
-  fi
-done
-if ((link_failed && ! DRY_RUN)); then
-  print -u2 -r -- '入口文件 .zshenv 被占用，无法完成安装；请先手动处理后再重跑。'
-  exit 1
-fi
-
-# ── starship 配置 ──
-starship_target="$config_home/starship.toml"
-starship_source="$repo_dir/starship.toml"
-if [[ -L "$starship_target" && -e "$starship_target" && "$starship_target:A" == "$starship_source:A" ]]; then
-  print -r -- "  ✓ starship.toml 已正确链接"
-elif [[ ! -e "$starship_target" && ! -L "$starship_target" ]]; then
-  run mkdir -p "$config_home"
-  run ln -s "$starship_source" "$starship_target" && { ((DRY_RUN)) || print -r -- "  → 已链接 starship.toml"; }
-elif [[ -f "$starship_target" && ! -L "$starship_target" ]]; then
-  print -u2 -r -- "  ⚠ 保留现有 $starship_target（若要入库：mv 到 $starship_source 后重建软链）"
+zshenv_target="$HOME/.zshenv"
+zshenv_source="$repo_dir/.zshenv"
+if [[ -L "$zshenv_target" && -e "$zshenv_target" && "$zshenv_target:A" == "$zshenv_source:A" ]]; then
+  print -r -- "  ✓ .zshenv 已正确链接"
+elif [[ ! -e "$zshenv_target" && ! -L "$zshenv_target" ]]; then
+  run ln -s "$zshenv_source" "$zshenv_target" && { ((DRY_RUN)) || print -r -- "  → 已链接 .zshenv"; }
 else
-  print -u2 -r -- "  ⚠ 保留现有 $starship_target（手动处理）"
+  print -u2 -r -- "入口文件 $zshenv_target 被占用，无法完成安装；请先手动处理后再重跑。"
+  if (( ! DRY_RUN )); then exit 1; fi
 fi
 
 # ── local.zsh ──
@@ -119,9 +100,9 @@ if [[ ! -f "$repo_dir/local.zsh" ]]; then
   else
     run touch "$repo_dir/local.zsh"
   fi
-  ((DRY_RUN)) || print -r -- "  → 已创建 local.zsh（从 local.zsh.example 复制，按需填入密钥）"
+  ((DRY_RUN)) || print -r -- "  → 已创建 local.zsh（从 local.zsh.example 复制，按需填入本机私有变量）"
 fi
-# local.zsh 可能含密钥，确保仅本人可读。
+# local.zsh 设为仅本人可读。
 if [[ -f "$repo_dir/local.zsh" ]]; then
   run chmod 600 "$repo_dir/local.zsh"
 fi

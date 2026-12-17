@@ -2,11 +2,7 @@
 [[ -o interactive ]] || return
 
 # mise chpwd hook。
-if (( $+commands[mise] )); then
-  eval "$(command mise activate zsh)"
-fi
+eval "$(command mise activate zsh)"
 
 # direnv hook。
-if (( $+commands[direnv] )); then
-  eval "$(command direnv hook zsh)"
-fi
+eval "$(command direnv hook zsh)"

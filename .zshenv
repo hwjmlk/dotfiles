@@ -12,6 +12,7 @@ export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
 export ZDOTDIR="${ZDOTDIR:-$XDG_CONFIG_HOME/zsh}"
+export STARSHIP_CONFIG="$ZDOTDIR/starship.toml"
 
 # ── 编辑器与语言 ──
 export EDITOR="${EDITOR:-nvim}"
@@ -19,7 +20,13 @@ export VISUAL="${VISUAL:-$EDITOR}"
 export SUDO_EDITOR="${SUDO_EDITOR:-$EDITOR}"
 export BROWSER="${BROWSER:-open}"
 export LANG="${LANG:-en_US.UTF-8}"
-export LESS="${LESS:--g -i -M -R -S -w -X -z-4}"
+export LESS="${LESS:--F -g -i -M -R -S -w -X -z-4}"
+# moor：-quit-if-one-screen 一屏直出，-no-clear-on-exit 退出不清屏
+export PAGER="${PAGER:-moor}"
+export MANPAGER="${MANPAGER:-moor}"
+export MOOR="${MOOR:--quit-if-one-screen -no-clear-on-exit}"
+# bat 的交互分页也走 moor（bat --paging=never 不受影响）
+export BAT_PAGER="${BAT_PAGER:-moor}"
 
 # ── 工具 XDG 落点 ──
 export NODE_REPL_HISTORY="$XDG_STATE_HOME/node_repl_history"

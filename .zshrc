@@ -23,44 +23,31 @@ typeset -gA ZINIT
 ZINIT[COMPINIT_OPTS]="-C"
 ZINIT[ZCOMPDUMP_PATH]="${XDG_CACHE_HOME:-$HOME/.cache}/zinit/zcompdump"
 [[ -d "${ZINIT[ZCOMPDUMP_PATH]:h}" ]] || command mkdir -p "${ZINIT[ZCOMPDUMP_PATH]:h}"
-zinit_src="${XDG_DATA_HOME:-$HOME/.local/share}/zinit/bin/zinit.zsh"
-if [[ -r "$zinit_src" ]]; then
-  source "$zinit_src"
-else
-  print -u2 "zinit 未安装：$zinit_src（跳过插件与 zinit 补全）"
-fi
-unset zinit_src
-
-# ── hooks ──
-# 首个 prompt 后一次性加载；不用 zinit null 插件是为避开 Turbo 的 cwd 闪烁。
-_zsh_load_hooks() {
-  add-zsh-hook -d precmd _zsh_load_hooks
-  source "$ZDOTDIR/lib/hooks.zsh"
-}
-autoload -Uz add-zsh-hook
-add-zsh-hook precmd _zsh_load_hooks
+source "${XDG_DATA_HOME:-$HOME/.local/share}/zinit/bin/zinit.zsh"
 
 # ── 模块加载 ──
+# hooks（mise / direnv）由 plugins.zsh 的 Turbo null 插件在首 prompt 后加载。
 source "$ZDOTDIR/lib/core.zsh"
 
-# NO_GLOBAL_RCS 跳过 /etc/zshrc_$TERM_PROGRAM；补回当前终端集成
-# （如 Apple Terminal 的 OSC 7 与会话恢复）。
+# NO_GLOBAL_RCS 跳过 /etc/zshrc_$TERM_PROGRAM；补回当前终端集成（OSC 7 与会话恢复）。
+# 该脚本把会话状态写到 ${ZDOTDIR}/.zsh_sessions；临时把 ZDOTDIR 指向 state 目录，
+# 让运行时状态落在数据目录而非配置仓库。
 if [[ -n ${TERM_PROGRAM:-} && ${TERM_PROGRAM:-} != */* && -r "/etc/zshrc_$TERM_PROGRAM" ]]; then
+  _zsh_real_zd="$ZDOTDIR"
+  ZDOTDIR="$XDG_STATE_HOME/zsh"
   source "/etc/zshrc_$TERM_PROGRAM"
+  ZDOTDIR="$_zsh_real_zd"
+  unset _zsh_real_zd
 fi
 
 source "$ZDOTDIR/lib/completion.zsh"
-if (( $+functions[zinit] )); then
-  source "$ZDOTDIR/lib/plugins.zsh"
-fi
+source "$ZDOTDIR/lib/plugins.zsh"
 source "$ZDOTDIR/lib/tools.zsh"
 source "$ZDOTDIR/functions.zsh"
 
 # ── 提示符与标题 ──
-if (( $+commands[starship] )); then
-  _zsh_cached_init starship starship init zsh --print-full-init \
-    || eval "$(starship init zsh --print-full-init)"
-fi
+_zsh_cached_init starship starship init zsh --print-full-init \
+  || eval "$(starship init zsh --print-full-init)"
 
 _zsh_set_title() { print -Pn -- '\e]2;%~\a' }
 add-zsh-hook precmd _zsh_set_title

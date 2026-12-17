@@ -14,13 +14,11 @@ take() {
 y() {
   emulate -L zsh
   (( $# <= 1 )) || { print -u2 -- '用法：y [目录或 zoxide 查询]'; return 2 }
-  (( $+commands[yazi] )) || { print -u2 -- '未安装 yazi'; return 1 }
   if (( $# == 0 )); then
     command yazi
   elif [[ -d "$1" ]]; then
     command yazi "$1"
   else
-    (( $+commands[zoxide] )) || { print -u2 -- '未安装 zoxide，无法按名称查询目录'; return 1 }
     local dir
     dir=$(command zoxide query -- "$1") || return
     command yazi "$dir"
@@ -34,12 +32,15 @@ ginit() {
   emulate -L zsh
   (( $# == 0 )) || { print -u2 -- '用法：ginit'; return 2 }
 
-  # 防止在已有仓库的子目录中误提交父仓库。
   local top
   if command git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     top=$(command git rev-parse --show-toplevel) || return
     if [[ "$top" != "${PWD:A}" ]]; then
       print -u2 -- "当前目录不是仓库根目录（仓库根：$top），中止"
+      return 1
+    fi
+    if command git rev-parse --verify -q HEAD >/dev/null; then
+      print -u2 -- '仓库已有提交，中止'
       return 1
     fi
   else
@@ -94,8 +95,6 @@ gfix() {
 # 用 Television 选文件并用 Neovim 打开。
 vf() {
   emulate -L zsh
-  (( $+commands[tv] )) || { print -u2 -- '未安装 tv'; return 1 }
-  (( $+commands[nvim] )) || { print -u2 -- '未安装 nvim'; return 1 }
   local file
   file=$(command tv files) || return
   [[ -n "$file" ]] && command nvim "$file"
@@ -221,8 +220,9 @@ up() {
   command mise upgrade || rc=1
   command mise prune || rc=1
   command uv tool upgrade --all || rc=1
-  zinit self-update || rc=1
-  zinit update --parallel || rc=1
+  # zinit 自更新用内置 less 分页展示更新日志，--no-pager 直接输出
+  zinit self-update --no-pager || rc=1
+  zinit update --parallel --no-pager || rc=1
   command tldr --update || rc=1
   (( rc == 0 )) || print -u2 -- '部分更新步骤失败，请查看上方输出'
   return $rc

@@ -38,7 +38,8 @@ HISTFILE="$XDG_STATE_HOME/zsh/history"
 HISTSIZE=100000
 SAVEHIST=100000
 setopt APPEND_HISTORY EXTENDED_HISTORY HIST_FCNTL_LOCK
-setopt HIST_IGNORE_ALL_DUPS HIST_IGNORE_SPACE HIST_REDUCE_BLANKS
+# SAVE_NO_DUPS：写盘时去重，保留历史文件中已有条目。
+setopt HIST_SAVE_NO_DUPS HIST_IGNORE_SPACE HIST_REDUCE_BLANKS
 setopt SHARE_HISTORY INTERACTIVE_COMMENTS
 unsetopt CORRECT CORRECT_ALL
 
@@ -85,7 +86,6 @@ bindkey '^N' history-beginning-search-forward
 # ── widget ──
 # Ctrl+X Ctrl+F：选文件并打开。
 edit_file_widget() {
-  (( $+commands[tv] )) || { zle -M '未安装 tv'; return 1 }
   local file
   file=$(command tv files) || return
   [[ -n "$file" ]] && BUFFER="${EDITOR:-nvim} ${(q)file}" && zle accept-line
