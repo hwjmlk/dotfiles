@@ -1,0 +1,32 @@
+[tools]
+# JavaScript / TypeScript 生态
+node = "lts"
+pnpm = "latest"
+bun = "latest"
+deno = "latest"
+
+# Python 生态
+python = "latest"
+uv = "latest"
+
+# Java 生态
+java = "temurin-25"
+maven = "latest"
+eclipse-jdtls = "latest"
+
+# AI 编码工具
+# "npm:@earendil-works/pi-coding-agent" = "latest"
+# "npm:@opencode/cli" = { version = "latest", allow_builds = true }
+
+# markdown质量与格式化工具
+dprint = "latest"
+rumdl = "latest"
+gradle = "9.9.4"
+
+[settings]
+minimum_release_age = "7d"
+
+# gh 的 token 存在 macOS 钥匙串里，mise 只读 hosts.yml 读不到，故显式让 mise 调 gh 取 token
+# 避免 GitHub API 匿名限流（60/h → 认证后 5000/h）导致 attestations 校验 403
+[settings.github]
+credential_command = '/opt/homebrew/bin/gh auth token --hostname "$MISE_CREDENTIAL_HOST"'

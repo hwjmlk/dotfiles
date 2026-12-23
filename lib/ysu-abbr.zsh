@@ -15,31 +15,37 @@
   }
 }
 
-# 判断是否应该提示更短缩写。
+# 判断是否应该提示更短缩写。读取 abbr.zsh 预存的普通键值数组，避免每次 preexec 的 qqq 编解码。
+# 自指判断用 ${(z)from} 词法分词匹配缩写是否作为独立词出现，兼容 `gs --ignored` 这类“缩写后带参数”的输入。
 _ysu_abbr_preexec() {
   emulate -L zsh
-  local typed="$1" from="$_ysu_abbr_from"
+  local typed="$1" from="${_ysu_abbr_from:-}"
   _ysu_abbr_from=
 
   if [[ -n "$from" ]]; then
-    local word="${from[(w)-1]}"
-    local expansion="${(Q)ABBR_REGULAR_SESSION_ABBREVIATIONS[${(qqq)word}]}"
-    [[ -n "$expansion" && ( "$typed" == "$expansion" || "$typed" == "$expansion "* ) ]] && return
+    local -a from_words=( ${(z)from} )
+    local k word expansion
+    for (( k = 1; k <= ${#_ZSH_ABBR_KEYS}; ++k )); do
+      word="${_ZSH_ABBR_KEYS[k]}"
+      (( ${from_words[(I)$word]} )) || continue
+      expansion="${_ZSH_ABBR_VALUES[k]}"
+      [[ -n "$expansion" && ( "$typed" == "$expansion" || "$typed" == "$expansion "* ) ]] && return
+    done
   fi
 
-  local key value best="" best_len=0
-  for key in "${(@k)ABBR_REGULAR_SESSION_ABBREVIATIONS}"; do
-    key="${(Q)key}"
-    value="${(Q)ABBR_REGULAR_SESSION_ABBREVIATIONS[${(qqq)key}]}"
+  local i key value best="" best_len=0 best_value=""
+  for (( i = 1; i <= ${#_ZSH_ABBR_VALUES}; ++i )); do
+    value="${_ZSH_ABBR_VALUES[i]}"
+    key="${_ZSH_ABBR_KEYS[i]}"
     (( ${#value} > ${#key} )) || continue
     [[ "$typed" == "$value" || "$typed" == "$value "* ]] || continue
     [[ ${YSU_IGNORED_ALIASES[(r)$key]} == "$key" ]] && continue
-    (( ${#value} > best_len )) && { best="$key"; best_len=${#value}; }
+    (( ${#value} > best_len )) && { best="$key"; best_value="$value"; best_len=${#value}; }
   done
 
   [[ -n "$best" ]] || return
   (( $+functions[ysu_message] )) || return
-  ysu_message "abbr" "${(Q)ABBR_REGULAR_SESSION_ABBREVIATIONS[${(qqq)best}]}" "$best"
+  ysu_message "abbr" "$best_value" "$best"
   (( $+functions[_check_ysu_hardcore] )) && _check_ysu_hardcore "$best"
 }
 

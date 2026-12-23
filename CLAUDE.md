@@ -1,74 +1,97 @@
 # CLAUDE.md - 全局配置规则
 
 ## 语言设置
+
 **始终使用中文与我对话** — 所有回复、解释、代码注释、文档均使用中文。
 
 ## 项目上下文
+
 这是我的 zsh 配置仓库 (`~/.config/zsh`)，单一维护目录：
 
-```
+```text
 ~/.config/zsh/                    ← 唯一维护目录（Git 仓库根）
-├── .zshenv                       ← 所有 zsh 进程：XDG/PATH/fpath/EDITOR/local.zsh
-├── .zshrc                        ← 仅交互：zinit → 各模块 → starship
+├── .zshenv                       ← 所有 zsh 进程：XDG/ZSH_CONF_DIR/ZDOTDIR/PATH/fpath/EDITOR/local.zsh
+├── .zshrc                        ← 仅交互：init-cache → core → zinit → 各模块 → starship → secrets
 ├── starship.toml                 ← starship 提示符配置（由 .zshenv 的 STARSHIP_CONFIG 指向）
 ├── functions.zsh                 ← 全部个人函数（不含任何 alias）
+├── mise/
+│   └── config.toml               ← 全局 mise 运行时配置（软链自 ~/.config/mise/config.toml，minimum_release_age=7d）
 ├── lib/                          ← 模块化配置片段
+│   ├── init-cache.zsh            ← _zsh_cached_init 缓存函数（必须最先加载，供 completion/tools/env-hooks/.zshrc 使用）
 │   ├── core.zsh                  ← 核心选项、历史、目录栈、通用键位与基础 widget
-│   ├── completion.zsh            ← 补全初始化（carapace、fzf-tab）
-│   ├── plugins.zsh               ← 插件加载（视觉类 Turbo 延迟；zsh-abbr 同步；null 插件加载 hooks）
-│   ├── abbr.zsh                  ← 全部可展开缩写（唯一来源）
-│   ├── hooks.zsh                 ← mise activate / direnv hook（由 plugins.zsh 的 null 插件延迟加载）
-│   ├── ysu-abbr.zsh              ← YSU wrapper（检测 abbr 缩写；抑制自指提醒）
-│   └── tools.zsh                 ← zoxide / tv / lazygit / zellij
-├── local.zsh                     ← 机器专用（私有变量、额外 PATH、实验开关），**不入库**
+│   ├── completion.zsh            ← 补全初始化（zstat 检查 dump 新鲜度、compinit、carapace、fzf-tab）
+│   ├── plugins.zsh               ← 插件加载（视觉类 Turbo 延迟；zsh-abbr 同步并用 ver pin 到指定 commit）
+│   ├── abbr.zsh                  ← 全部可展开缩写（唯一来源，同步普通数组供 YSU 精确匹配）
+│   ├── env-hooks.zsh             ← mise activate / direnv hook（同步且带缓存；mise 缓存剔除 PATH 快照行）
+│   ├── ysu-abbr.zsh              ← YSU wrapper（分词检测 abbr 缩写，支持缩写后带参数；抑制自指提醒）
+│   └── tools.zsh                 ← zoxide / tv / lazygit / zellij（init 走 _zsh_cached_init）
+├── local.zsh                     ← 机器专用（非敏感私有变量、额外 PATH、实验开关），**不入库、不放密钥**
 ├── local.zsh.example             ← local.zsh 的模板
 ├── Brewfile / mise.toml / shuck.toml / install.sh / README.md
-└── test/smoke.zsh                ← 安装后验收测试
+└── test/smoke.zsh                ← 安装后验收测试（隔离 HISTFILE 与 CACHE，校验真实历史零污染）
 
 ~/                              ← 只放一个软链
 └── .zshenv → ~/.config/zsh/.zshenv     ← 必需：负责把 ZDOTDIR 指向本仓库
+
+外部但由本配置约定使用：
+~/.config/zsh-secrets/secrets.zsh ← API Key 等敏感密钥（目录 700、文件 600），仅 .zshrc 交互 shell 加载
+~/.local/state/zsh/abbr-empty-user ← 444 只读普通空文件，作为 ABBR_USER_ABBREVIATIONS_FILE 禁用 abbr 持久化
 ```
 
 ## 架构原则
-- **只有两个入口文件**（`.zshenv` + `.zshrc`），**没有 `.zprofile`**
-- **单一事实来源**：只维护 `~/.config/zsh`，家目录仅保留 `~/.zshenv` 软链
+
+- **只有两个入口文件**（`.zshenv` + `.zshrc`），**没有 `.zprofile`**，`NO_GLOBAL_RCS` 屏蔽全局 rc。
+- **单一事实来源**：只维护 `~/.config/zsh`，家目录仅保留 `~/.zshenv` 软链；全局 mise 配置软链自仓库 `mise/config.toml`。
 - **职责边界**：
-  - `.zshenv` — 所有 zsh 进程。XDG/ZDOTDIR/PATH/fpath/EDITOR/STARSHIP_CONFIG/工具 XDG 落点/`local.zsh`。
+  - `.zshenv` — 所有 zsh 进程。XDG/ZSH_CONF_DIR/ZDOTDIR/PATH/fpath/EDITOR/STARSHIP_CONFIG/工具 XDG 落点/非敏感 `local.zsh`。
     **硬约束：零外部命令、零输出、幂等**
-  - `.zshrc` — 仅交互体验。zinit 引导、提示符、键位（插件细节见 `lib/plugins.zsh`）
-  - `lib/hooks.zsh` — 需要外部命令的 hook（mise activate、direnv），仅交互，由 null 插件延迟到首 prompt 后加载
-- **工具管理分工**：`Brewfile` 管系统/终端工具，全局 `~/.config/mise/config.toml` 管语言运行时；Brewfile 与实际 brew leaves 保持一致，`brew bundle check` 通过
-- **Apple Silicon 固定**：PATH 硬编码 `/opt/homebrew`，无跨平台兼容层
-- **插件加载策略**：视觉类插件用 Turbo `wait'0'` 延迟加载；`zsh-abbr` 同步加载，使缩写对交互式 shell 立即可用（见 `lib/plugins.zsh`）
-- **补全单一引擎**：carapace 统一接管全部命令的补全；`zsh-completions` 与静态补全不在配置中
-- **缩写/函数单一归属**：可展开的归 `lib/abbr.zsh`，含控制流的归 `functions.zsh`
+  - `.zshrc` — 仅交互体验。init 缓存、zinit 引导、提示符、键位、同步 hooks 与交互密钥。
+  - `lib/env-hooks.zsh` — `mise activate` 与 `direnv hook` **同步加载**（不走 Turbo null 插件，否则 `zsh -i -c` 拿不到 `JAVA_HOME` 与 `.envrc` 环境；zinit Turbo 任务在 `-i -c` 下不派发）。
+- **路径引用**：内部 `source` 与配置路径一律用 `$ZSH_CONF_DIR`（由 `.zshenv` 的 `${(%):-%x}` 解析并处理前导 `~`），不要依赖可能被外部终端集成临时改写的 `$ZDOTDIR`。
+- **PATH 清洗**：`lib` 外的地方不重复改基础 PATH；zinit 之后和初始化末尾调用 `_zsh_path_reset` 去除 polaris、无效非绝对目录并去重。`ZPFX` 指向缓存目录避免 polaris/bin 插入 PATH。
+- **工具管理分工**：`Brewfile` 管系统/终端工具，全局 `mise/config.toml` 管语言运行时；Brewfile 与实际 brew leaves 保持一致，`brew bundle check` 通过。
+- **Apple Silicon 固定**：PATH 硬编码 `/opt/homebrew`，无跨平台兼容层。
+- **插件与版本锁定**：视觉类插件用 Turbo `wait'0'` 延迟加载；`zsh-abbr` 同步加载并用 `ver'<commit sha>'` 锁定（其内部 session 字典编码格式非稳定 API）。`zinit` 本体由 `install.sh` 的 `ZINIT_VERSION`（当前 `v3.17.2`）锁定，`up` 不做 `zinit self-update`。
+- **zsh-abbr 持久化禁用**：`ABBR_USER_ABBREVIATIONS_FILE` 指向 `$XDG_STATE_HOME/zsh/abbr-empty-user`（444 只读普通空文件），**不要用 `/dev/null`**（字符设备不满足插件的 `-f` 检查，会导致每次启动执行外部 `mkdir -p`/`touch` 与文件锁，拖慢启动约 45ms）。
+- **补全引擎**：carapace 为主接管主流命令补全，`cd`/`abbr` 等保留原生补全，`zsh-completions` 不在配置中；`compinit` 用 `-C` 跳过 `compaudit`（本机已验证无告警），dump 新鲜度由 `completion.zsh` 的 `zstat` mtime 对比保证。
+- **缩写/函数单一归属**：可展开的归 `lib/abbr.zsh`，含控制流的归 `functions.zsh`；不在 `functions.zsh` 写 alias。
+- **密钥安全**：任何 API Key/Token 绝不写入 `.zshenv` 或 `local.zsh`（两者会被非交互 zsh 脚本读取，容易经子进程泄漏）；统一放 `~/.config/zsh-secrets/secrets.zsh` 并在 `.zshrc` 末尾加载。
 
 ## 变更约束
-1. 修改启动文件前先阅读现有文件，保持职责边界
-2. 新增环境变量 / PATH / fpath → `.zshenv`
-3. 新增需要外部命令的 hook → `lib/hooks.zsh`
-4. 新增可展开缩写 → `lib/abbr.zsh`；新增函数 → `functions.zsh`
-5. 机器专用 / 实验性配置 → `local.zsh`（不入库，用 `local.zsh.example` 作模板）
-6. 所有变更通过 `shuck` lint（`shuck.toml` 规则）
+
+1. 修改启动文件前先阅读现有文件，保持职责边界。
+2. 新增非敏感环境变量 / PATH / fpath → `.zshenv`；新增密钥 → 外部 `secrets.zsh`。
+3. 新增交互外部命令 hook → `lib/env-hooks.zsh`（同步、优先用 `_zsh_cached_init` 缓存；若缓存脚本含固化 `PATH` 快照必须像 `mise activate` 一样剔除或避免恢复旧 PATH）。
+4. 新增可展开缩写 → `lib/abbr.zsh`；新增函数 → `functions.zsh`。
+5. 机器专用 / 实验性非敏感配置 → `local.zsh`（不入库，用 `local.zsh.example` 作模板）。
+6. 所有变更通过 `shuck` lint（`shuck.toml` 规则），并通过完整 smoke（40 项断言）。
+7. 不要在 `_zsh_cached_init` 内使用 `emulate -L zsh`（开启 `LOCAL_OPTIONS` 会把被 source 脚本里的 `setopt`，例如 starship 的 `promptsubst`，在函数返回时还原成 off）。
+8. 缓存 `mise activate` 或修改 `lib/abbr.zsh` / `lib/ysu-abbr.zsh` 时，保持 smoke 中的 hook 精确计数、PATH 保留、YSU 防自指断言通过。
 
 ## 更新流程
+
 ```bash
 mise run lint        # shuck check
-mise run test        # smoke（含三种 shell 环境一致性与 abbr 注册断言）
+mise run test        # smoke（隔离 HISTFILE/CACHE，含 pk 安全、密钥分层、YSU、abbr 等断言）
 zsh -i -c exit       # 交互式启动无报错、无输出泄漏
+./install.sh         # 修改 install.sh / zinit 版本后跑完整安装与预热验证
 ```
 
 ## 禁止事项
+
 - 在 `.zshenv` 调用外部命令或产生输出（会拖慢每个 zsh 进程、破坏管道与提示符渲染）
 - 在 `.zshenv` 之外设置 PATH / fpath / EDITOR 等基础环境
+- 把密钥写进 `.zshenv`、`local.zsh` 或任何入库文件
 - 在 `functions.zsh` 定义 alias（与 abbr 同名会造成交互/脚本语义分叉）
 - 新增 `.zprofile`（登录/非登录 shell 行为分叉的根源）
-- 对 `.zshenv` / `.zshrc` / `lib/*.zsh` 做 `zcompile`（实测完全无效，只制造「改了没生效」误判）
-- 把本机私有配置写进 `local.zsh` 之外的任何文件
+- 对 `.zshenv` / `.zshrc` / `lib/*.zsh` 做 `zcompile`（实测同名源文件存在时无效，只制造「改了没生效」误判）
+- 用 `auto` git 提交/推送代替用户审查（除非用户明确要求）
 
 ## 固化规则
+
 - `cc`/`ccc`/`ccr` 是固定缩写，直接展开为 `lib/abbr.zsh` 中既定的 Claude Code 命令。
   所有缩写直接写入 zsh-abbr 的 session 字典，不经过同名命令检查。
 
 ## 详细文档
+
 键位速查、缩写清单、插件用法、排障指南等见 [README.md](README.md)。

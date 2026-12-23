@@ -16,9 +16,22 @@ zstyle ':fzf-tab:*' prefix ''
 zstyle ':fzf-tab:*' continuous-trigger '/'
 zstyle ':fzf-tab:complete:cd:*' fzf-preview 'eza -1 --color=always --icons=auto $realpath'
 zstyle ':fzf-tab:complete:z:*' fzf-preview 'eza -1 --color=always --icons=auto $realpath'
-zstyle ':fzf-tab:complete:git-checkout:*' fzf-preview 'git log --oneline --graph --color=always -30 $word'
-zstyle ':fzf-tab:complete:git-diff:*' fzf-preview 'git diff --color=always $word'
+# carapace 接管 git 补全后上下文为 complete:git:*（不经过原生 _git 的 git-checkout 子上下文）。
+zstyle ':fzf-tab:complete:git:*' fzf-preview 'git log --oneline --graph --color=always -20 $word 2>/dev/null || git log --oneline --graph --color=always -20 2>/dev/null'
 zstyle ':fzf-tab:complete:*:*' fzf-preview 'bat --color=always --style=plain --paging=never $realpath 2>/dev/null || eza -1 --color=always --icons=auto $realpath 2>/dev/null'
+
+# site-functions 目录内容比 zcompdump 新时删掉旧 dump，确保 brew 升级/新装工具的补全一定被收录。
+if zmodload -F zsh/stat b:zstat 2>/dev/null; then
+  _zsh_dump_file="${ZINIT[ZCOMPDUMP_PATH]:-${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompdump}"
+  if [[ -f "$_zsh_dump_file" ]]; then
+    zstat -A _zsh_dump_st +mtime -- "$_zsh_dump_file" 2>/dev/null
+    zstat -A _zsh_dir_st +mtime -- /opt/homebrew/share/zsh/site-functions 2>/dev/null
+    if [[ -n ${_zsh_dir_st[1]:-} ]] && (( _zsh_dir_st[1] > ${_zsh_dump_st[1]:-0} )); then
+      command rm -f -- "$_zsh_dump_file"
+    fi
+  fi
+  unset _zsh_dump_file _zsh_dump_st _zsh_dir_st
+fi
 
 autoload -Uz _zinit
 if (( $+functions[zinit] )); then
@@ -27,12 +40,12 @@ if (( $+functions[zinit] )); then
   _comps["zinit"]=_zinit
 else
   autoload -Uz compinit
-  compinit -C
+  compinit -i
 fi
 
 # ── carapace ──
-# 输出是单条覆盖全部命令的 compdef，须在 compinit 之后加载；
-# init 输出按二进制 mtime 缓存。
+# carapace 接管主流命令（如 git/docker/uv/kubectl），未覆盖的少数命令（如 cd/abbr）保留原生补全。
+# 输出含 compdef，须在 compinit 之后加载；init 输出按二进制 mtime 缓存。
 _zsh_cached_init carapace carapace _carapace zsh \
   || eval "$(carapace _carapace zsh)"
 

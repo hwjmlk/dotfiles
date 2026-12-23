@@ -1,5 +1,9 @@
 # ~/.config/zsh/lib/abbr.zsh —— 全部可展开缩写的唯一来源。
 
+# 用户文件持久化已在 plugins.zsh 中关闭（ABBR_USER_ABBREVIATIONS_FILE=/dev/null）。
+# 同步维护普通（非 qqq 编码）键值数组，供 ysu-abbr 直接检索，免去每次执行前的字典转义反查。
+typeset -ga _ZSH_ABBR_KEYS=() _ZSH_ABBR_VALUES=()
+
 # 缩写直接写入 zsh-abbr 的 session 字典，避免同名命令检查。
 _zsh_abbr() {
   local entry key value
@@ -7,6 +11,8 @@ _zsh_abbr() {
     key=${entry%%=*}
     value=${entry#*=}
     ABBR_REGULAR_SESSION_ABBREVIATIONS[${(qqq)key}]=${(qqq)value}
+    _ZSH_ABBR_KEYS+=("$key")
+    _ZSH_ABBR_VALUES+=("$value")
   done
 }
 

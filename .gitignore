@@ -5,7 +5,6 @@ local.zsh
 .workbuddy-ai/
 .pi/
 .zsh_history
-.zsh_sessions/
 .zcompdump*
 .zinit/
 **/*.zwc

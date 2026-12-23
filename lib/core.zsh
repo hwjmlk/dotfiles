@@ -1,35 +1,4 @@
-# ~/.config/zsh/lib/core.zsh —— 核心选项、历史、键位与基础 widget。
-
-# ── init 缓存 ──
-# 按二进制 mtime 缓存外部命令的 init 输出，升级后自动重建。
-_zsh_cached_init() {
-  local name="$1" bin
-  shift
-  bin="${commands[$1]:-}"
-  [[ -n "$bin" ]] || return 1
-  local dir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/init"
-  local file="$dir/$name.zsh"
-  [[ -d "$dir" ]] || command mkdir -p "$dir"
-
-  local key="$bin $*"
-  if zmodload -F zsh/stat b:zstat 2>/dev/null; then
-    local -a st
-    zstat -A st +mtime -- "$bin" 2>/dev/null && key+=" $st[1]"
-  fi
-
-  local head=
-  [[ -r "$file" ]] && IFS= read -r head < "$file"
-  if [[ "$head" != "# $key" ]]; then
-    local tmp="$file.$$"
-    if { print -r -- "# $key"; "$@"; } >|"$tmp" 2>/dev/null; then
-      command mv -f -- "$tmp" "$file" || { command rm -f -- "$tmp"; return 1 }
-    else
-      command rm -f -- "$tmp"
-      return 1
-    fi
-  fi
-  source "$file"
-}
+# ~/.config/zsh/lib/core.zsh —— 核心选项、历史、NO_GLOBAL_RCS 补偿与通用键位 widget。
 
 # ── 历史 ──
 : "${XDG_STATE_HOME:=$HOME/.local/state}"
@@ -72,16 +41,22 @@ bindkey '^[.' insert-last-word
 bindkey '^[b' backward-word
 bindkey '^[f' forward-word
 
-# terminfo 覆盖不同终端的 Home/End 序列。
+# terminfo 覆盖不同终端的 Home/End/Delete 序列（NO_GLOBAL_RCS 跳过了 /etc/zshrc 的这部分）。
 bindkey '^[[H' beginning-of-line
 bindkey '^[[F' end-of-line
 [[ -n ${terminfo[khome]:-} ]] && bindkey -- "${terminfo[khome]}" beginning-of-line
 [[ -n ${terminfo[kend]:-} ]] && bindkey -- "${terminfo[kend]}" end-of-line
+[[ -n ${terminfo[kdch1]:-} ]] && bindkey -- "${terminfo[kdch1]}" delete-char
 
 bindkey '^X^X' exchange-point-and-mark
 
+# 前缀历史搜索：^P/^N 与 ↑/↓ 保持一致（补回 /etc/zshrc 被跳过的上下键搜索语义）。
 bindkey '^P' history-beginning-search-backward
 bindkey '^N' history-beginning-search-forward
+bindkey '^[[A' history-beginning-search-backward
+bindkey '^[[B' history-beginning-search-forward
+[[ -n ${terminfo[kcuu1]:-} ]] && bindkey -- "${terminfo[kcuu1]}" history-beginning-search-backward
+[[ -n ${terminfo[kcud1]:-} ]] && bindkey -- "${terminfo[kcud1]}" history-beginning-search-forward
 
 # ── widget ──
 # Ctrl+X Ctrl+F：选文件并打开。

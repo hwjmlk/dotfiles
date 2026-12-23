@@ -1,9 +1,9 @@
-# 复制为 local.zsh 后填写；local.zsh 不入库。
-# 由 .zshenv 在所有 zsh 进程中加载：不得产生输出，也不得调用外部命令。
+# 本模板供参考：install.sh 会创建 local.zsh（已被 .gitignore 排除）。
+# local.zsh 由 .zshenv 在所有 zsh 进程中加载：不得产生输出，不得调用外部命令，勿放明文密钥。
+# 密钥放 ~/.config/zsh-secrets/secrets.zsh（权限 600），交互 shell 会自动加载。
 
-# export TAVILY_API_KEY='<FILL: https://app.tavily.com>'
-# export OPENROUTER_API_KEY='<FILL: https://openrouter.ai/settings/keys>'
-
+# 额外 PATH 请用 path 数组语法：
 # path=("$HOME/.cargo/bin" $path)
+
 # export USE_NEW_PLUGIN=1
 # export DEBUG=1

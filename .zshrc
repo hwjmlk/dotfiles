@@ -5,49 +5,56 @@
 # ZSH_PROFILE=1 时加载 zprof，供 `ZSH_PROFILE=1 zsh -i -c zprof` 分析启动耗时。
 [[ -n ${ZSH_PROFILE:-} ]] && zmodload zsh/zprof
 
-# 旧登录 shell 被 /etc/zprofile 重排后重放（新 shell 由 .zshenv 的 NO_GLOBAL_RCS 避免）。
+# 兜底：正常流程 .zshenv 已执行；若被外部集成绕过则补一次。
 if (( ! $+functions[_zsh_path_reset] )); then
   source "${ZDOTDIR:-$HOME/.config/zsh}/.zshenv"
 fi
 _zsh_path_reset
 
-# ── zsh-autosuggestions ──
-# 前置变量须在 zinit 加载前设置。
+# ── init 缓存（必须最先加载，completion / tools / starship 均依赖）──
+source "$ZSH_CONF_DIR/lib/init-cache.zsh"
+source "$ZSH_CONF_DIR/lib/core.zsh"
+
+# NO_GLOBAL_RCS 跳过 /etc/zshrc_$TERM_PROGRAM；用局部 ZDOTDIR 把会话状态重定向到 state 目录。
+if [[ -n ${TERM_PROGRAM:-} && ${TERM_PROGRAM:-} != */* && -r "/etc/zshrc_$TERM_PROGRAM" ]]; then
+  () {
+    local ZDOTDIR="$XDG_STATE_HOME/zsh"
+    [[ -d "$ZDOTDIR" ]] || command mkdir -p "$ZDOTDIR"
+    source "/etc/zshrc_$TERM_PROGRAM"
+  }
+fi
+
+# ── zsh-autosuggestions 前置变量（须在插件加载前设置）──
 ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=245'
 ZSH_AUTOSUGGEST_MANUAL_REBIND=1
 ZSH_AUTOSUGGEST_STRATEGY=(history completion)
 
 # ── zinit ──
 typeset -gA ZINIT
-# -C 跳过 compaudit 的 fpath 权限审计（本机 fpath 仅 Homebrew 与自己目录）
+# -C 跳过 compaudit 目录权限扫描（实测无告警文件，可省 ~13ms）；
+# dump 新鲜度由 completion.zsh 的 zstat 目录 mtime 检查保证（过期即删 dump 强制重建）。
 ZINIT[COMPINIT_OPTS]="-C"
 ZINIT[ZCOMPDUMP_PATH]="${XDG_CACHE_HOME:-$HOME/.cache}/zinit/zcompdump"
+# polaris 为 zinit 自建二进制前缀，当前未使用；指到缓存目录避免空的 polaris/bin 被插入 PATH 首位。
+ZINIT[ZPFX]="${XDG_CACHE_HOME:-$HOME/.cache}/zinit/zpfx"
 [[ -d "${ZINIT[ZCOMPDUMP_PATH]:h}" ]] || command mkdir -p "${ZINIT[ZCOMPDUMP_PATH]:h}"
 source "${XDG_DATA_HOME:-$HOME/.local/share}/zinit/bin/zinit.zsh"
+_zsh_path_reset
 
-# ── 模块加载 ──
-# hooks（mise / direnv）由 plugins.zsh 的 Turbo null 插件在首 prompt 后加载。
-source "$ZDOTDIR/lib/core.zsh"
-
-# NO_GLOBAL_RCS 跳过 /etc/zshrc_$TERM_PROGRAM；补回当前终端集成（OSC 7 与会话恢复）。
-# 该脚本把会话状态写到 ${ZDOTDIR}/.zsh_sessions；临时把 ZDOTDIR 指向 state 目录，
-# 让运行时状态落在数据目录而非配置仓库。
-if [[ -n ${TERM_PROGRAM:-} && ${TERM_PROGRAM:-} != */* && -r "/etc/zshrc_$TERM_PROGRAM" ]]; then
-  _zsh_real_zd="$ZDOTDIR"
-  ZDOTDIR="$XDG_STATE_HOME/zsh"
-  source "/etc/zshrc_$TERM_PROGRAM"
-  ZDOTDIR="$_zsh_real_zd"
-  unset _zsh_real_zd
-fi
-
-source "$ZDOTDIR/lib/completion.zsh"
-source "$ZDOTDIR/lib/plugins.zsh"
-source "$ZDOTDIR/lib/tools.zsh"
-source "$ZDOTDIR/functions.zsh"
+# ── 模块加载（线性顺序）──
+source "$ZSH_CONF_DIR/lib/completion.zsh"
+source "$ZSH_CONF_DIR/lib/plugins.zsh"
+# mise / direnv 同步加载：保证 zsh -i -c 与首 prompt 时 JAVA_HOME、.envrc 等环境均已就绪。
+source "$ZSH_CONF_DIR/lib/env-hooks.zsh"
+source "$ZSH_CONF_DIR/lib/tools.zsh"
+source "$ZSH_CONF_DIR/functions.zsh"
 
 # ── 提示符与标题 ──
 _zsh_cached_init starship starship init zsh --print-full-init \
   || eval "$(starship init zsh --print-full-init)"
+
+# 本机密钥：仅交互 shell 加载（终端内子进程可继承），非交互 zsh 脚本不携带。
+[[ -r "$XDG_CONFIG_HOME/zsh-secrets/secrets.zsh" ]] && source "$XDG_CONFIG_HOME/zsh-secrets/secrets.zsh"
 
 _zsh_set_title() { print -Pn -- '\e]2;%~\a' }
 add-zsh-hook precmd _zsh_set_title
