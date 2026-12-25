@@ -14,11 +14,6 @@ java = "temurin-25"
 maven = "latest"
 eclipse-jdtls = "latest"
 
-# AI 编码工具
-# "npm:@earendil-works/pi-coding-agent" = "latest"
-# "npm:@opencode/cli" = { version = "latest", allow_builds = true }
-
-# markdown质量与格式化工具
 dprint = "latest"
 rumdl = "latest"
 gradle = "9.9.4"

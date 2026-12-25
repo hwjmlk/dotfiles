@@ -11,9 +11,9 @@
 typeset -g ABBR_USER_ABBREVIATIONS_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/zsh/abbr-empty-user"
 if [[ ! -e "$ABBR_USER_ABBREVIATIONS_FILE" ]]; then
   print -n '' >| "$ABBR_USER_ABBREVIATIONS_FILE"
-  # 重建后立即设 444（zsh/files 内建，零 fork），避免可写期间 abbr add 写入形成第二事实来源。
-  zmodload -F zsh/files b:zf_chmod 2>/dev/null && zf_chmod 444 "$ABBR_USER_ABBREVIATIONS_FILE"
 fi
+# 每次启动强制 444（zsh/files 内建，零 fork）：即使文件被恢复为可写，也阻断 abbr add 形成第二事实来源。
+zmodload -F zsh/files b:zf_chmod 2>/dev/null && zf_chmod 444 "$ABBR_USER_ABBREVIATIONS_FILE" 2>/dev/null
 typeset -g ABBR_QUIETER=1
 
 # fzf-tab：补全菜单增强。

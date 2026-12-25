@@ -6,35 +6,17 @@
 [[ -o interactive ]] || return 0
 
 if (( $+commands[mise] )); then
-  # 缓存 mise activate 的静态 hook/函数定义以省去每次 ~20ms 的脚本生成开销。
-  # 写缓存时剔除 `export PATH=...` / `export __MISE_ORIG_PATH=...` 快照行，避免跨会话覆盖当前 PATH；
-  # 缓存内保留的 `_mise_hook --force` 会基于当前真实 PATH 注入 JAVA_HOME 与语言工具 bin 目录。
-  _zsh_mise_activate_cached() {
-    emulate -L zsh
-    local bin="${commands[mise]}" dir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/init"
-    local file="$dir/mise_activate.zsh" head="" line raw
-    local -a st
-    zmodload -F zsh/stat b:zstat 2>/dev/null
-    zstat -A st +mtime -- "$bin" 2>/dev/null
-    local key="# clean-mise-activate $bin ${st[1]:-0}"
-    [[ -r "$file" ]] && IFS= read -r head < "$file"
-    if [[ "$head" != "$key" ]]; then
-      [[ -d "$dir" ]] || command mkdir -p "$dir"
-      raw="$(command "$bin" activate zsh 2>/dev/null)" || return 1
-      local tmp="$file.$$"
-      {
-        print -r -- "$key"
-        while IFS= read -r line; do
-          [[ "$line" == export\ PATH=* || "$line" == export\ __MISE_ORIG_PATH=* ]] && continue
-          print -r -- "$line"
-        done <<< "$raw"
-      } >| "$tmp" || return 1
-      command mv -f -- "$tmp" "$file" || { command rm -f -- "$tmp"; return 1 }
-    fi
-    source "$file"
+  # 复用 _zsh_cached_init 统一缓存，通过过滤钩子剔除 `export PATH=...` / `export __MISE_ORIG_PATH=...` 快照行，
+  # 避免跨会话覆盖当前 PATH；缓存内保留的 `_mise_hook --force` 会基于当前真实 PATH 注入 JAVA_HOME 与工具 bin 目录。
+  _zsh_strip_mise_path() {
+    while IFS= read -r line; do
+      [[ "$line" == export\ PATH=* || "$line" == export\ __MISE_ORIG_PATH=* ]] || print -r -- "$line"
+    done
   }
-  _zsh_mise_activate_cached || eval "$(command mise activate zsh)"
-  unfunction _zsh_mise_activate_cached
+  _ZSH_INIT_CACHE_FILTER=_zsh_strip_mise_path \
+    _zsh_cached_init mise_activate mise activate zsh || eval "$(command mise activate zsh)"
+  unset _ZSH_INIT_CACHE_FILTER
+  unfunction _zsh_strip_mise_path
 fi
 
 if (( $+commands[direnv] )); then

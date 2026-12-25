@@ -2,6 +2,7 @@
 # 安装本仓库配置、工具与锁定版本的 zinit，并运行完整 lint + smoke 门禁。
 
 set -eu
+set -o pipefail
 
 # 锁定的 zinit 版本（升级时修改此 tag 后重跑 install.sh；日常 `up` 不再自行替换 zinit 本体）。
 ZINIT_VERSION='v3.17.2'
@@ -11,11 +12,9 @@ DRY_RUN=0
 for arg in "$@"; do
   case "$arg" in
   --dry-run | -n) DRY_RUN=1 ;;
-  --full) ;; # 兼容保留：默认已执行完整 lint + smoke
   --help | -h)
     print -r -- "用法：$0:t [--dry-run]"
     print -r -- '  --dry-run  只打印将执行的动作，不写盘（不要求已装 Homebrew）'
-    print -r -- '  --full     兼容保留参数，默认即运行完整 shuck lint 与 smoke'
     exit 0
     ;;
   *)
@@ -68,6 +67,7 @@ add-zsh-hook precmd _zsh_prefetch_done
 EOF
 
   if ! command -v script >/dev/null 2>&1; then
+    print -u2 -r -- '警告：未找到 script 命令，回退为非 PTY 预热（Turbo 插件可能未在本次预热中加载）。'
     command env ZDOTDIR="$cfg" XDG_CONFIG_HOME="$config_home" XDG_DATA_HOME="$data_home" \
       XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$cache_home" \
       /bin/zsh -i -c exit >"$tmp/prefetch.log" 2>&1
@@ -128,8 +128,14 @@ fi
 mise_cfg_target="$config_home/mise/config.toml"
 mise_cfg_source="$repo_dir/mise/config.toml"
 if [[ -f "$mise_cfg_source" ]]; then
-  if [[ -L "$mise_cfg_target" && "$mise_cfg_target:A" == "$mise_cfg_source:A" ]]; then
+  if [[ -L "$mise_cfg_target" && -e "$mise_cfg_target" && "$mise_cfg_target:A" == "$mise_cfg_source:A" ]]; then
     print -r -- '  ✓ 全局 mise/config.toml 已软链到仓库'
+  elif [[ -L "$mise_cfg_target" && ! -e "$mise_cfg_target" ]]; then
+    # 悬空软链：先移除再重建，避免 ln -s 报 File exists 导致 set -e 退出。
+    run rm -f -- "$mise_cfg_target"
+    run mkdir -p -- "$config_home/mise"
+    run ln -s "$mise_cfg_source" "$mise_cfg_target"
+    print -r -- '  → 已清理悬空软链并重新软链全局 mise/config.toml 到仓库'
   elif [[ -e "$mise_cfg_target" && ! -L "$mise_cfg_target" ]]; then
     # 备份名带时间戳：重跑不会覆盖第一次留存的原始配置。
     mise_bak="$mise_cfg_target.pre-repo.$(command date +%Y%m%d_%H%M%S).bak"

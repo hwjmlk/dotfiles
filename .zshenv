@@ -48,8 +48,9 @@ export MISE_YES=1
 
 # ── PATH ──
 # 定义成函数以便 .zshrc 在插件改动 PATH 后重放。规则（保序清洗）：
-# 缺失的基础/系统目录前置补齐（空 PATH 时兜底）→ 继承与 local.zsh 的条目保持原顺序
-# （仅过滤非绝对路径、不存在的目录与 zinit polaris）→ typeset -gU 去重保首次。
+# 空 PATH 时按 seed 顺序兜底；非空时继承与 local.zsh 的条目保持原顺序
+# （仅过滤非绝对路径、不存在的目录与 zinit polaris），再把缺失的基础/系统目录追加到末尾
+# （不前置，避免最小 PATH 下 /usr/local/bin、/usr/sbin 等反超已有的 /opt/homebrew/bin）→ typeset -gU 去重保首次。
 # 保序很关键：local.zsh 里 path=(dir $path) 前置的目录（如 ~/.kiri/bin）必须保持优先，
 # 不能被降级到 /opt/homebrew/bin 之后。
 _zsh_path_reset() {
@@ -67,12 +68,16 @@ _zsh_path_reset() {
     /usr/sbin
     /sbin
   )
-  for p in "${seed[@]}"; do
-    (( ${path[(Ie)$p]} )) || keep+=("$p")
-  done
-  for p in "${path[@]}"; do
-    [[ "$p" == /* && -d "$p" && "$p" != */polaris/* ]] && keep+=("$p")
-  done
+  if (( ${#path} == 0 )); then
+    keep=("${seed[@]}")
+  else
+    for p in "${path[@]}"; do
+      [[ "$p" == /* && -d "$p" && "$p" != */polaris/* ]] && keep+=("$p")
+    done
+    for p in "${seed[@]}"; do
+      (( ${keep[(Ie)$p]} )) || keep+=("$p")
+    done
+  fi
   typeset -gU path
   path=("${keep[@]}")
 }

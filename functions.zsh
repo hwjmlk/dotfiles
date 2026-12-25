@@ -1,6 +1,33 @@
 # ~/.config/zsh/functions.zsh —— 个人函数集合。
 # 函数统一用 emulate -L zsh 隔离用户选项（KSH_ARRAYS 等）。
 
+# ── 内部 helper ──
+
+# TTY 交互确认：返回 0 表示确认；非 TTY 默认返回 0，第二参传 fail 时返回 1。
+_zsh_confirm() {
+  emulate -L zsh
+  local prompt="$1" non_tty="${2:-}" ans
+  if [[ ! -t 0 || ! -t 1 ]]; then
+    [[ "$non_tty" == fail ]] && return 1
+    return 0
+  fi
+  print -rn -- "$prompt" >/dev/tty 2>/dev/null || return 1
+  read -r ans </dev/tty || return 1
+  ans=${ans//$'\r'/}
+  [[ "$ans" == [yY] || "$ans" == [yY][eE][sS] ]]
+}
+
+# 清洗 PID 列表（每行一个）：剔除空行、当前 shell 与父进程，输出空格分隔。
+_zsh_filter_pids() {
+  emulate -L zsh
+  local raw="$1"
+  local -a pids=( ${(f)raw} )
+  pids=( ${(@)pids:#} )
+  pids=( ${(@)pids:#$$} )
+  pids=( ${(@)pids:#$PPID} )
+  print -r -- "${(j: :)pids}"
+}
+
 # ── 目录 ──
 
 # 平级创建给定目录（多个参数时不做嵌套）并进入最后一个目录。
@@ -81,11 +108,10 @@ ginit() {
     local big_note=''
     (( big_found )) && big_note='（含 >50MB 大文件）'
     if [[ -t 0 && -t 1 ]]; then
-      local ans
-      print -rn -- "已暂存 ${#staged} 个文件${big_note}，确认提交初始 commit？[y/N] " >/dev/tty || return 1
-      read -r ans </dev/tty || return 1
-      ans=${ans//$'\r'/}
-      [[ "$ans" == [yY] || "$ans" == [yY][eE][sS] ]] || { print -r -- '已取消提交（文件保留在暂存区）'; return 1 }
+      _zsh_confirm "已暂存 ${#staged} 个文件${big_note}，确认提交初始 commit？[y/N] " || {
+        print -r -- '已取消提交（文件保留在暂存区）'
+        return 1
+      }
     else
       print -u2 -- "已暂存 ${#staged} 个文件${big_note}，非交互环境拒绝自动提交（文件保留在暂存区）"
       return 1
@@ -126,16 +152,32 @@ gprune-local() {
   return $rc
 }
 
-# 暂存全部改动、提交并推送。
+# 暂存全部改动、提交并推送；未提供提交信息时需交互确认（非交互拒绝）。
 gacp() {
   emulate -L zsh
+  (( $# <= 1 )) || { print -u2 -- '用法：gacp [提交信息]'; return 2 }
   local msg="${1:-更新}"
-  command git add -A && command git commit -m "$msg" && command git push
+  command git add -A || return
+  command git diff --cached --stat
+  if (( $# == 0 )); then
+    _zsh_confirm "未提供提交信息，将使用“${msg}”提交并推送，继续？[y/N] " fail || {
+      print -r -- '已取消提交（改动保留在暂存区）'
+      return 1
+    }
+  fi
+  command git commit -m "$msg" && command git push
 }
 
-# 修正上次提交并强推。
+# 修正上次提交并强推；拒绝在 main/master 上改写历史。
 gfix() {
   emulate -L zsh
+  (( $# == 0 )) || { print -u2 -- '用法：gfix'; return 2 }
+  local branch
+  branch=$(command git rev-parse --abbrev-ref HEAD 2>/dev/null) || return
+  if [[ "$branch" == main || "$branch" == master ]]; then
+    print -u2 -- "拒绝在 $branch 上 amend 并强推；请切换分支或手动处理"
+    return 1
+  fi
   command git add -A && command git commit --amend --no-edit && command git push --force-with-lease
 }
 
@@ -145,7 +187,7 @@ gfix() {
 vf() {
   emulate -L zsh
   local file
-  file=$(command tv files) || return
+  file=$(_zsh_tv_pick_file) || return
   [[ -n "$file" ]] && command nvim "$file"
 }
 
@@ -165,9 +207,22 @@ bak() {
   print -r -- "$dst"
 }
 
+# 用 jaq（已安装时，启动更快）或 python3 -m json.tool 格式化文件参数或 stdin，并交给 bat 做 JSON 高亮。
+# 做成函数而非缩写：管道缩写展开后接文件名会把文件名拼到 bat 而不是格式化器上。
+jsonl() {
+  emulate -L zsh
+  setopt PIPE_FAIL
+  (( $# <= 1 )) || { print -u2 -- '用法：jsonl [文件]'; return 2 }
+  if (( $+commands[jaq] )); then
+    command jaq . "$@" | command bat -l json --paging=never --style=plain
+  else
+    command python3 -m json.tool "$@" | command bat -l json --paging=never --style=plain
+  fi
+}
+
 # 按扩展名解压；任一文件失败/不支持都会记入 rc 并在结束时返回非零。
-# 注：不含 .zst——本机未安装 zstd（Brewfile 未声明），bsdtar --zstd 需要外部 zstd 命令；
-# 如未来需要 zst，先 `brew install zstd` 并在此补回 *.tar.zst 分支与测试。
+# tar 各格式统一用 `tar xf` 由 bsdtar/libarchive 自动识别压缩算法（无需 z/j/J）。
+# 注：不含 .zst——本机未安装 zstd（Brewfile 未声明），如未来需要 zst 先安装 zstd 再补测试。
 extract() {
   emulate -L zsh
   (( $# )) || { print -u2 -- '用法：extract <文件>...'; return 2 }
@@ -180,16 +235,11 @@ extract() {
       continue
     fi
     case $f in
-      *.tar.bz2)   command tar xjf "$f" || rc=1 ;;
-      *.tar.gz)    command tar xzf "$f" || rc=1 ;;
-      *.tar.xz)    command tar xJf "$f" || rc=1 ;;
-      *.txz)       command tar xJf "$f" || rc=1 ;;
+      *.tar.gz | *.tgz | *.tar.bz2 | *.tbz2 | *.tar.xz | *.txz | *.tar)
+        command tar xf "$f" || rc=1 ;;
       *.bz2)       command bunzip2 "$f" || rc=1 ;;
       *.rar)       command 7z x "$f" || rc=1 ;;
       *.gz)        command gunzip "$f" || rc=1 ;;
-      *.tar)       command tar xf "$f" || rc=1 ;;
-      *.tbz2)      command tar xjf "$f" || rc=1 ;;
-      *.tgz)       command tar xzf "$f" || rc=1 ;;
       *.zip)       command unzip "$f" || rc=1 ;;
       *.Z)         command uncompress "$f" || rc=1 ;;
       *.7z)        command 7z x "$f" || rc=1 ;;
@@ -213,21 +263,12 @@ compress() {
 # TTY 下交互确认，PSK_YES=1（或 PK_YES=1）跳过确认。
 _zsh_kill_pids() {
   emulate -L zsh
-  local sig="$1" ans
+  local sig="$1"
   shift
   local -a pids=("$@")
   command ps -p "${(j:,:)pids}" -o pid=,command= 2>/dev/null
-  if [[ -t 0 && -t 1 && -z "${PSK_YES:-}" && -z "${PK_YES:-}" ]]; then
-    print -rn -- '确认结束以上进程？[y/N] ' >/dev/tty 2>/dev/null || return 1
-    if ! read -r ans </dev/tty; then
-      print -r -- '已取消'
-      return 1
-    fi
-    ans=${ans//$'\r'/}
-    if [[ "$ans" != [yY] && "$ans" != [yY][eE][sS] ]]; then
-      print -r -- '已取消'
-      return 1
-    fi
+  if [[ -z "${PSK_YES:-}" && -z "${PK_YES:-}" ]]; then
+    _zsh_confirm '确认结束以上进程？[y/N] ' || { print -r -- '已取消'; return 1; }
   fi
   command kill "$sig" -- "${pids[@]}"
 }
@@ -237,11 +278,10 @@ psk() {
   emulate -L zsh
   local pattern="${1:-}"
   [[ -n "$pattern" ]] || { print -u2 -- '用法：psk <名称或模式>'; return 2 }
-  local -a pids
-  pids=( ${(f)"$(command pgrep -f -- "$pattern" 2>/dev/null)"} )
-  pids=( ${(@)pids:#} )
-  pids=( ${(@)pids:#$$} )
-  pids=( ${(@)pids:#$PPID} )
+  local raw filtered
+  raw=$(command pgrep -f -- "$pattern" 2>/dev/null)
+  filtered=$(_zsh_filter_pids "$raw")
+  local -a pids=( ${=filtered} )
   if (( ! $#pids )); then
     print -u2 -- "没有进程匹配：$pattern"
     return 1
@@ -262,11 +302,10 @@ pk() {
   (( $# == 1 )) || { print -u2 -- '用法：pk [-9] <TCP端口号>'; return 2 }
   port="$1"
   [[ "$port" == <-> && "$port" -ge 1 && "$port" -le 65535 ]] || { print -u2 -- "无效端口：$port"; return 2 }
-  local -a pids
-  pids=( ${(f)"$(command lsof -nP -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null)"} )
-  pids=( ${(@)pids:#} )
-  pids=( ${(@)pids:#$$} )
-  pids=( ${(@)pids:#$PPID} )
+  local raw filtered
+  raw=$(command lsof -nP -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null)
+  filtered=$(_zsh_filter_pids "$raw")
+  local -a pids=( ${=filtered} )
   (( $#pids )) || { print -u2 -- "端口 $port 无 TCP 监听进程"; return 1 }
   print -r -- "端口 $port 监听进程：${(j:,:)pids}"
   _zsh_kill_pids "$sig" "${pids[@]}" && print -r -- "已结束端口 $port 上的监听进程"
@@ -292,25 +331,35 @@ diskinfo() {
 
 # ── 更新 ──
 
-# 更新 Homebrew、mise、uv、zinit 未锁定插件、tldr；单步失败不中断。
+# 更新 Homebrew、mise、uv、zinit 未锁定插件、tldr；单步失败不中断，结束时汇总失败步骤。
 # 注：1) zinit 本体版本由 install.sh 的 ZINIT_VERSION 锁定，不在这里 self-update；
 #     2) zsh-abbr 与 YSU 由 ver pin 锁定，up 只更新未 pin 的视觉类插件，避免对 pin SHA 执行 git pull；
 #     3) 不自动运行 smoke：更新与验证解耦，验证用 `mise run test` 单独跑。
 up() {
   emulate -L zsh
-  local rc=0
-  command brew update || rc=1
-  command brew upgrade --greedy-auto-updates || rc=1
-  command brew cleanup || rc=1
-  command mise upgrade || rc=1
-  command mise prune || rc=1
-  command uv tool upgrade --all || rc=1
-  if (( $+functions[zinit] )); then
-    zinit update --parallel --no-pager Aloxaf/fzf-tab zsh-users/zsh-autosuggestions zdharma-continuum/fast-syntax-highlighting || rc=1
+  local -a failed=()
+  if (( $+commands[brew] )); then
+    command brew update || failed+=('brew update')
+    command brew upgrade --greedy-auto-updates || failed+=('brew upgrade')
+    command brew cleanup || failed+=('brew cleanup')
   fi
-  command tldr --update || rc=1
-  (( rc == 0 )) || print -u2 -- '部分更新步骤失败，请查看上方输出'
-  return $rc
+  if (( $+commands[mise] )); then
+    command mise upgrade || failed+=('mise upgrade')
+    command mise prune || failed+=('mise prune')
+  fi
+  if (( $+commands[uv] )); then
+    command uv tool upgrade --all || failed+=('uv tool upgrade')
+  fi
+  if (( $+functions[zinit] )); then
+    zinit update --parallel --no-pager Aloxaf/fzf-tab zsh-users/zsh-autosuggestions zdharma-continuum/fast-syntax-highlighting || failed+=('zinit plugins')
+  fi
+  if (( $+commands[tldr] )); then
+    command tldr --update || failed+=('tldr update')
+  fi
+  if (( ${#failed} )); then
+    print -u2 -r -- "部分更新步骤失败：${(j:, :)failed}"
+    return 1
+  fi
 }
 
 # 查询软件的 Bundle ID

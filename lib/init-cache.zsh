@@ -13,7 +13,8 @@ _zsh_cached_init() {
   local file="$dir/$name.zsh"
   [[ -d "$dir" ]] || command mkdir -p "$dir"
 
-  local key="$bin $*"
+  # key 带缓存格式版本与过滤钩子身份：修改过滤逻辑或缓存格式后旧缓存自动失效。
+  local key="v1 $bin $* filter=${_ZSH_INIT_CACHE_FILTER:-}"
   if zmodload -F zsh/stat b:zstat 2>/dev/null; then
     local -a st
     zstat -A st +mtime -- "$bin" 2>/dev/null && key+=" $st[1]"
@@ -40,13 +41,23 @@ _zsh_cached_init() {
   local head=
   [[ -r "$file" ]] && IFS= read -r head < "$file"
   if [[ "$head" != "# $key" ]]; then
-    local tmp="$file.$$"
-    if { print -r -- "# $key"; "$@"; } >|"$tmp" 2>/dev/null; then
-      command mv -f -- "$tmp" "$file" || { command rm -f -- "$tmp"; return 1 }
+    # 可选过滤钩子 _ZSH_INIT_CACHE_FILTER（函数名）：用于剔除脚本内固化的 PATH 快照等动态行（如 mise activate）。
+    # 过滤模式下先捕获命令输出再过滤，避免管道掩盖 "$@" 自身的非零退出码；过滤分支也不改变当前 shell 选项。
+    local tmp="$file.$$" raw ok=0
+    if [[ -n "${_ZSH_INIT_CACHE_FILTER:-}" ]]; then
+      if raw="$("$@")" 2>/dev/null; then
+        { print -r -- "# $key"; print -r -- "$raw" | "$_ZSH_INIT_CACHE_FILTER"; } >|"$tmp" 2>/dev/null && ok=1
+      fi
     else
+      { print -r -- "# $key"; "$@"; } >|"$tmp" 2>/dev/null && ok=1
+    fi
+    if (( ! ok )) || ! command mv -f -- "$tmp" "$file"; then
       command rm -f -- "$tmp"
       return 1
     fi
   fi
-  source "$file"
+  if ! source "$file" 2>/dev/null; then
+    command rm -f -- "$file"
+    return 1
+  fi
 }

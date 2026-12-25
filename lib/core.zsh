@@ -61,10 +61,13 @@ bindkey '^[[B' history-beginning-search-forward
 [[ -n ${terminfo[kcud1]:-} ]] && bindkey -- "${terminfo[kcud1]}" history-beginning-search-forward
 
 # ── widget ──
+# 内部：用 Television 选文件，输出所选路径（供 widget 与 functions.zsh 的 vf 复用）。
+_zsh_tv_pick_file() { command tv files }
+
 # Ctrl+X Ctrl+F：选文件并打开。
 edit_file_widget() {
   local file
-  file=$(command tv files) || return
+  file=$(_zsh_tv_pick_file) || return
   [[ -n "$file" ]] && BUFFER="${EDITOR:-nvim} ${(q)file}" && zle accept-line
 }
 zle -N edit_file_widget

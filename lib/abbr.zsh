@@ -1,8 +1,9 @@
 # ~/.config/zsh/lib/abbr.zsh —— 全部可展开缩写的唯一来源。
 
 # 用户文件持久化已在 plugins.zsh 中关闭（ABBR_USER_ABBREVIATIONS_FILE 指向只读空文件 abbr-empty-user）。
-# 同步维护普通（非 qqq 编码）键值数组，供 ysu-abbr 直接检索，免去每次执行前的字典转义反查。
-typeset -ga _ZSH_ABBR_KEYS=() _ZSH_ABBR_VALUES=()
+# 公开关联数组 _ZSH_ABBR_MAP 是缩写的普通键值视图（单一数据源）：既用于生成 zsh-abbr 的 qqq session 字典，
+# 也直接供 lib/ysu-abbr.zsh 与 smoke 查询（不必解码插件内部的 qqq 格式）。
+typeset -gA _ZSH_ABBR_MAP=()
 
 # 缩写直接写入 zsh-abbr 的 session 字典，避免同名命令检查。
 _zsh_abbr() {
@@ -10,9 +11,8 @@ _zsh_abbr() {
   for entry in "$@"; do
     key=${entry%%=*}
     value=${entry#*=}
+    _ZSH_ABBR_MAP[$key]="$value"
     ABBR_REGULAR_SESSION_ABBREVIATIONS[${(qqq)key}]=${(qqq)value}
-    _ZSH_ABBR_KEYS+=("$key")
-    _ZSH_ABBR_VALUES+=("$value")
   done
 }
 
@@ -117,9 +117,10 @@ _zsh_abbr xpatch='xh PATCH'
 _zsh_abbr delete='xh DELETE'
 
 # ── 开发与网络 ──
+# 注：管道/组合命令类缩写仅限无参调用（展开后接参数会拼到最后一条命令上）；
+# 需要传文件参数的 JSON 高亮已做成 functions.zsh 中的 jsonl() 函数。
 _zsh_abbr serve='python3 -m http.server'
 _zsh_abbr json='python3 -m json.tool'
-_zsh_abbr jsonl='python3 -m json.tool | bat -l json'
 _zsh_abbr pg='lsof -iTCP -sTCP:LISTEN -n -P'
 _zsh_abbr myip='curl -s ifconfig.me && print -r'
 _zsh_abbr httpdump='sudo tcpdump -i any -n -s 0 -w - | strings'

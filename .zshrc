@@ -5,11 +5,10 @@
 # ZSH_PROFILE=1 时加载 zprof，供 `ZSH_PROFILE=1 zsh -i -c zprof` 分析启动耗时。
 [[ -n ${ZSH_PROFILE:-} ]] && zmodload zsh/zprof
 
-# 兜底：正常流程 .zshenv 已执行；若被外部集成绕过则补一次。
+# 兜底：正常流程 .zshenv 已执行；若被外部集成绕过则补一次（其内部已调用 _zsh_path_reset）。
 if (( ! $+functions[_zsh_path_reset] )); then
   source "${ZDOTDIR:-$HOME/.config/zsh}/.zshenv"
 fi
-_zsh_path_reset
 
 # ── init 缓存（必须最先加载，completion / tools / starship 均依赖）──
 source "$ZSH_CONF_DIR/lib/init-cache.zsh"

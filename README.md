@@ -23,9 +23,9 @@
     ├── core.zsh        核心选项、历史、目录栈、通用键位与基础 widget
     ├── completion.zsh  补全系统（compinit + dump 新鲜度检查、carapace、fzf-tab）
     ├── plugins.zsh     zinit 插件（视觉类 Turbo 延迟；zsh-abbr 同步且 YSU 亦用 ver pin 锁定）
-    ├── abbr.zsh        全部可展开缩写（唯一来源）
-    ├── env-hooks.zsh   mise activate（去 PATH 快照缓存）与 direnv hook（同步）
-    ├── ysu-abbr.zsh    YSU wrapper（让 YSU 检测 zsh-abbr 缩写）
+    ├── abbr.zsh        全部可展开缩写（唯一来源；公开关联数组 _ZSH_ABBR_MAP 供 YSU/smoke 查询）
+    ├── env-hooks.zsh   mise activate（经 _ZSH_INIT_CACHE_FILTER 去 PATH 快照缓存）与 direnv hook（同步）
+    ├── ysu-abbr.zsh    YSU wrapper（记录展开键防自指，O(1) 查表提醒，跳过 1 字符缩写降噪）
     └── tools.zsh       zoxide / tv / lazygit / zellij 集成
 ```
 
@@ -74,8 +74,8 @@ IDE 集成终端、子 shell、脚本全部会丢失这些变量 —— 而 `fpa
 
 | 类型 | 位置 | 判据 |
 |---|---|---|
-| 可展开缩写 | `lib/abbr.zsh` | 单行、无参数校验、无分支（含管道/&& 无妨） |
-| 函数 | `functions.zsh` | 需要参数校验、循环、交互确认、case 分支、多行逻辑 |
+| 可展开缩写 | `lib/abbr.zsh` | 单行、无参数校验、无分支；管道/组合命令仅限无参调用（带参数会拼到最后一条命令上，如 `jsonl` 用函数） |
+| 函数 | `functions.zsh` | 需要参数校验、循环、交互确认、case 分支、多行逻辑，或需要接收文件参数的管道封装（如 `jsonl`） |
 
 **不要在 `functions.zsh` 里定义 alias。** 同一个词同时存在 abbr 与 alias 时，
 交互式走 abbr 展开、脚本走 alias 展开，会造成静默的语义分叉。
@@ -97,13 +97,15 @@ IDE 集成终端、子 shell、脚本全部会丢失这些变量 —— 而 `fpa
 | `bak <file>` | 时间戳备份，冲突时追加序号 |
 | `ginit` | 在空仓库根目录创建初始提交；无 `.gitignore` 时从模板生成；暂存 >200 文件或含 >50MB 大文件时确认/拦截 |
 | `gnew <分支名>` | 新建分支并推送 |
-| `gacp [msg]` | add all + commit + push |
-| `gfix` | 修复上次提交并强推 |
+| `gacp [msg]` | add all + commit + push；未提供提交信息时需交互确认（非交互拒绝），提交前显示暂存统计 |
+| `gfix` | 修复上次提交并强推；拒绝在 `main`/`master` 上执行 |
 | `gprune-local [基准分支]` | 删除已合并的本地分支，默认以 `main` 为基准（无则退到 `master`/`HEAD`），保留当前分支 |
-| `up` | 依次更新 Homebrew、mise、uv、未 pin 的 zinit 视觉插件、tldr（zinit 本体与 `ver` pin 的 zsh-abbr/YSU 不更新）；不自动运行测试，验证用 `mise run test` |
+| `up` | 依次更新 Homebrew、mise、uv、未 pin 的 zinit 视觉插件、tldr（zinit 本体与 `ver` pin 的 zsh-abbr/YSU 不更新）；单步失败不中断，结束时汇总失败步骤并返回非零；不自动运行测试，验证用 `mise run test` |
 | `psk <pattern>` | `pgrep -f` 匹配并发送 SIGTERM，真终端下先确认（`PSK_YES=1` 跳过） |
 | `pk [-9] <端口>` | 只结束监听该端口的 TCP LISTEN 进程（`lsof -sTCP:LISTEN`），默认 SIGTERM，`-9` 用 SIGKILL，TTY 下确认（`PK_YES=1` 跳过） |
-| `extract` / `compress` | 按扩展名解压（tar/tar.gz/tar.bz2/tar.xz/bz2/gz/zip/7z/rar/Z；不支持 `.zst`）/ 压缩为 tar.gz；`extract` 任一文件失败会返回非零 |
+| `extract` / `compress` | 按扩展名解压（tar 各压缩格式统一由 `tar xf` 自动识别，另支持 bz2/gz/zip/7z/rar/Z；不支持 `.zst`）/ 压缩为 tar.gz；`extract` 任一文件失败会返回非零 |
+| `jsonl [文件]` | 优先 `jaq .`（未安装则回退 `python3 -m json.tool`）格式化 JSON 后用 `bat` 高亮（支持文件参数与 stdin；`PIPE_FAIL` 保证管道错误不被掩盖） |
+| `bid <应用名>` | 通过 AppleScript 查询 macOS 应用 Bundle ID |
 | `zshdiag`（abbr） | 输出 zinit report 与状态 |
 | `meminfo` / `diskinfo` | 内存 / 磁盘信息 |
 
@@ -123,9 +125,10 @@ Git 缩写（`g`/`gs`/`gss`/`gco`/`gpl`/`gps` 等）、`ls`/`cat` 的默认参�
 颜色目前用 `#rrggbb`：不认 24-bit 的终端会把 `38;2;r;g;b` 里的 `r` 当 256 色索引，
 整行会变成同一个颜色；遇到这种情况把 style 换成 16 色名字（`blue`/`green`/`bright-black`）。
 
-**启动优化**：zoxide / tv / starship / carapace / direnv hook 的 init 输出与 `mise activate` 脚本
-缓存在 `~/.cache/zsh/init/`（按二进制 mtime 失效，升级后自动重建；mise 缓存已剔除固化的 `PATH` 快照行，
-避免跨会话覆盖当前 PATH）。`compinit` 用 `-C` 跳过 `compaudit` 目录权限扫描（本机审计无告警），
+**启动优化**：zoxide / tv / starship / carapace / direnv hook 的 init 输出与 `mise activate` 脚本统一经
+`_zsh_cached_init` 缓存在 `~/.cache/zsh/init/`（按二进制 mtime 失效，升级后自动重建；mise 缓存通过
+`_ZSH_INIT_CACHE_FILTER` 过滤钩子剔除固化的 `export PATH=` / `__MISE_ORIG_PATH` 快照行，避免跨会话覆盖当前 PATH）。
+`compinit` 用 `-C` 跳过 `compaudit` 目录权限扫描（本机审计无告警），
 dump 新鲜度由 `lib/completion.zsh` 用 `zstat` 对比 Homebrew `site-functions` 目录 mtime 保证，
 过期即删旧 dump 强制重建。
 carapace 覆盖 1000+ 顶层命令，输出含 `compdef`，须在 `compinit` 之后加载并缓存。
@@ -142,7 +145,6 @@ carapace 覆盖 1000+ 顶层命令，输出含 `compdef`，须在 `compinit` 之
 ```sh
 git clone <repo> ~/.config/zsh
 ~/.config/zsh/install.sh            # 完整流程（zinit 版本对齐 + 预热 + shuck + smoke）
-~/.config/zsh/install.sh --full     # 兼容保留参数，与默认一致
 ~/.config/zsh/install.sh --dry-run  # 只打印动作，不写盘，不要求已装 Homebrew
 ```
 
@@ -179,15 +181,17 @@ mise run lint    # shuck check（唯一 lint；ShellCheck 不支持 Zsh）
 mise run test    # ZDOTDIR=$PWD zsh test/smoke.zsh
 ```
 
-smoke 测试共 **48 项断言**，覆盖：文件与语法完整性、外部 `ZDOTDIR` 干扰下 `ZSH_CONF_DIR` 正确解析、
-全局 mise 配置软链、**三种 shell 的 PATH/fpath/EDITOR 一致性**、密钥分层（非交互无密钥/交互加载密钥）、
+smoke 测试（只读交互断言合并进单个 `zsh -i` 探针以控制耗时）覆盖：文件与语法完整性、外部 `ZDOTDIR` 干扰下
+`ZSH_CONF_DIR` 正确解析、全局 mise 配置软链、**三种 shell 的 PATH/fpath/EDITOR 一致性**（含最小 PATH 保序与空 PATH 兜底）、
+密钥分层（非交互无密钥/交互加载密钥，密钥文件缺失时自动按无密钥预期断言）、
 `zsh -i -c` 下 `JAVA_HOME` 就绪与 mise/zoxide/direnv hook 精确计数、`Alt+1` 与 `Ctrl+A` 键位绑定、
 `pk` 安全回归（mock `lsof` 验证只杀 TCP LISTEN 进程、不误杀客户端连接、拒绝非法端口）、
-`zsh-abbr` 只读空文件持久化禁用、与系统命令同名的缩写生效、abbr 展开结果、缩写同名与重复展开检查、
-YSU 带参数防自指（如 `gs -s`）与手敲提醒、`NO_GLOBAL_RCS` 下 `log` 不被内建遮蔽、交互启动无 stderr 输出、
+`zsh-abbr` 只读空文件持久化禁用（含启动时强制恢复 444）、`_ZSH_ABBR_MAP` 与 session 字典同步、与系统命令同名的缩写生效、abbr 展开结果、缩写同名与重复展开检查、
+YSU 展开键捕获（`abbr-expand-line` wrapper）、带参数防自指（如 `gs -s`）、手敲提醒、1 字符缩写（`g→git`）降噪与 `YSU_IGNORED_ALIASES` 过滤、
+`_zsh_cached_init` 过滤钩子（去 PATH 快照行、失败不落盘）、`NO_GLOBAL_RCS` 下 `log` 不被内建遮蔽、交互启动无 stderr 输出、
 `_zsh_path_reset` 保序（前置目录不被降级）、`Alt+N` 跳转语义（`cd -N` 与 `dirs -v` 对齐）、
-`abbr-empty-user` 重建即为 444、`ginit` 大批量文件提示不误报、`extract` 失败返回非零与 `tar.xz` 支持、
-`.zshenv` 缺 local.zsh 时的 `set -e` 兼容、`up` 不跑测试且跳过 pin 插件、`gprune-local` 的 main 基准语义，
+`abbr-empty-user` 重建即为 444、`ginit` 大批量文件提示不误报、`extract` 失败返回非零与 `tar.xz` 支持、`jsonl` 文件参数与 stdin 往返、
+`.zshenv` 缺 local.zsh 时的 `set -e` 兼容、`up` 不跑测试且跳过 pin 插件并汇总失败步骤、`gprune-local` 的 main 基准语义，
 以及 `meminfo`/`bak`/`take`/`compress`/`extract`/`ginit` 的行为检查。
 测试把 `XDG_STATE_HOME`（HISTFILE）与 `XDG_CACHE_HOME`（dump/init 缓存）隔离到临时目录，并在首尾对比真实
 `~/.local/state/zsh/history` 的 SHA-256，确保**零污染真实历史与缓存**。
@@ -260,7 +264,7 @@ YSU 带参数防自指（如 `gs -s`）与手敲提醒、`NO_GLOBAL_RCS` 下 `lo
 | fzf-tab | Turbo | 补全菜单增强 | 按 `Tab` 后：`/` 连续触发、`,`/`.` 切换分组、方向键选择 |
 | zsh-autosuggestions | Turbo | 灰色行内历史建议 | 输入时灰色字是建议，按 `→`（End）采纳 |
 | fast-syntax-highlighting | Turbo | 命令行实时语法高亮 | 无需操作：命令合法显绿、非法显红 |
-| zsh-you-should-use | Turbo（`ver` pin commit） | 提醒你有更短的缩写可用 | 手敲完整命令执行后提示「abbr … → gs」；用缩写本身不提醒（`lib/ysu-abbr.zsh` 会追踪 abbr 展开来源，避免自指） |
+| zsh-you-should-use | Turbo（`ver` pin commit） | 提醒你有更短的缩写可用 | 手敲完整命令执行后提示「abbr … → gs」；用缩写本身不提醒（`lib/ysu-abbr.zsh` 追踪 `abbr-expand-line` 展开的键防自指，并跳过 1 字符缩写如 `g→git` 降噪） |
 | zsh-abbr | 同步（`ver` pin commit） | 缩写展开引擎 | 输入缩写 + `空格` 展开为完整命令；新增缩写改 `lib/abbr.zsh`；`ABBR_USER_ABBREVIATIONS_FILE` 指向只读空普通文件 `abbr-empty-user`，彻底禁用 `abbr add` 持久化写入 |
 
 补全引擎 **carapace** 与提示符 **starship** 都不是 zinit 插件，由 Homebrew 提供。
@@ -284,15 +288,15 @@ starship 的初始化在 `.zshrc` 末尾（`_zsh_cached_init` 缓存）。
 | `EDITOR` / `VISUAL` / `SUDO_EDITOR` | `.zshenv` | 默认 `nvim`，尊重预设值 |
 | `LANG` / `BROWSER` | `.zshenv` | `en_US.UTF-8` / `open` |
 | `LESS` / `PAGER` / `MANPAGER` / `MOOR` / `BAT_PAGER` | `.zshenv` | less 兜底参数；默认分页器 moor 及选项（一屏直出、退出不清屏） |
-| `PATH` | `.zshenv` | 保序清洗：缺失的基础/系统目录前置补齐（空 PATH 兜底）→ 继承与 `local.zsh` 的条目保持原顺序（过滤非绝对/不存在目录与 polaris）→ `typeset -gU` 去重；`local.zsh` 需优先的目录用前置写法 |
+| `PATH` | `.zshenv` | 保序清洗：空 PATH 按 seed 顺序兜底；非空时继承与 `local.zsh` 的条目保持原顺序（过滤非绝对/不存在目录与 polaris），再把缺失的基础/系统目录追加到末尾 → `typeset -gU` 去重；`local.zsh` 需优先的目录用前置写法 |
 | `fpath` | `.zshenv` | 前置 `/opt/homebrew/share/zsh/site-functions`；`typeset -gU` 去重 |
 | `HOMEBREW_NO_*` / `MISE_YES` | `.zshenv` | 关闭自动更新、交互询问、环境提示 |
 | `NODE_REPL_HISTORY` `NPM_CONFIG_USERCONFIG` `LESSHISTFILE` `DOCKER_CONFIG` | `.zshenv` | 各工具的 XDG 落点 |
 | 本机私有变量 / PATH | `local.zsh`（不入库） | 由 `.zshenv` 加载，脚本与子进程同样可见 |
 
-> `.zshenv` 末尾追加 `/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` 作为兜底：
-> 继承的 PATH 为空时（`env -i`、cron、launchd 最小环境）不补齐会出现
-> `sort`/`grep` 等基础命令全部 `command not found`。
+> `.zshenv` 的 `_zsh_path_reset` 在 PATH 为空时按 seed 顺序兜底（`~/.local/bin`、mise shims、Homebrew、系统目录），
+> 非空时保留继承顺序并把缺失目录追加到末尾：继承的 PATH 为空时（`env -i`、cron、launchd 最小环境）
+> 不会出现 `sort`/`grep` 等基础命令 `command not found`，同时不会让补齐目录反超已有的 `/opt/homebrew/bin`。
 
 ## 常见排障
 
