@@ -20,7 +20,7 @@
 │   ├── init-cache.zsh            ← _zsh_cached_init 缓存函数（必须最先加载，供 completion/tools/env-hooks/.zshrc 使用）
 │   ├── core.zsh                  ← 核心选项、历史、目录栈、通用键位与基础 widget
 │   ├── completion.zsh            ← 补全初始化（zstat 检查 dump 新鲜度、compinit、carapace、fzf-tab）
-│   ├── plugins.zsh               ← 插件加载（视觉类 Turbo 延迟；zsh-abbr 同步并用 ver pin 到指定 commit）
+│   ├── plugins.zsh               ← 插件加载（视觉类 Turbo 延迟；zsh-abbr 同步 pin，YSU Turbo pin，均用 ver 锁定 commit）
 │   ├── abbr.zsh                  ← 全部可展开缩写（唯一来源，同步普通数组供 YSU 精确匹配）
 │   ├── env-hooks.zsh             ← mise activate / direnv hook（同步且带缓存；mise 缓存剔除 PATH 快照行）
 │   ├── ysu-abbr.zsh              ← YSU wrapper（分词检测 abbr 缩写，支持缩写后带参数；抑制自指提醒）
@@ -48,10 +48,10 @@
   - `.zshrc` — 仅交互体验。init 缓存、zinit 引导、提示符、键位、同步 hooks 与交互密钥。
   - `lib/env-hooks.zsh` — `mise activate` 与 `direnv hook` **同步加载**（不走 Turbo null 插件，否则 `zsh -i -c` 拿不到 `JAVA_HOME` 与 `.envrc` 环境；zinit Turbo 任务在 `-i -c` 下不派发）。
 - **路径引用**：内部 `source` 与配置路径一律用 `$ZSH_CONF_DIR`（由 `.zshenv` 的 `${(%):-%x}` 解析并处理前导 `~`），不要依赖可能被外部终端集成临时改写的 `$ZDOTDIR`。
-- **PATH 清洗**：`lib` 外的地方不重复改基础 PATH；zinit 之后和初始化末尾调用 `_zsh_path_reset` 去除 polaris、无效非绝对目录并去重。`ZPFX` 指向缓存目录避免 polaris/bin 插入 PATH。
+- **PATH 清洗**：`lib` 外的地方不重复改基础 PATH；`_zsh_path_reset` 在 `.zshenv`、`.zshrc` 开头（zinit 前）与 zinit 之后调用，采用**保序清洗**：缺失的基础/系统目录前置补齐（空 PATH 兜底），继承与 `local.zsh` 的条目保持原顺序（仅过滤非绝对/不存在目录与 zinit polaris），`typeset -gU` 去重。`local.zsh` 需要优先的目录必须前置 `path=(dir $path)`，不能 `path+=`（会被 `/opt/homebrew/bin` 遮蔽）。`ZPFX` 指向缓存目录避免 polaris/bin 插入 PATH。
 - **工具管理分工**：`Brewfile` 管系统/终端工具，全局 `mise/config.toml` 管语言运行时；Brewfile 与实际 brew leaves 保持一致，`brew bundle check` 通过。
 - **Apple Silicon 固定**：PATH 硬编码 `/opt/homebrew`，无跨平台兼容层。
-- **插件与版本锁定**：视觉类插件用 Turbo `wait'0'` 延迟加载；`zsh-abbr` 同步加载并用 `ver'<commit sha>'` 锁定（其内部 session 字典编码格式非稳定 API）。`zinit` 本体由 `install.sh` 的 `ZINIT_VERSION`（当前 `v3.17.2`）锁定，`up` 不做 `zinit self-update`。
+- **插件与版本锁定**：视觉类插件用 Turbo `wait'0'` 延迟加载；`zsh-abbr`（同步，session 字典编码非稳定 API）与 `zsh-you-should-use`（Turbo，`ysu-abbr.zsh` 依赖 `ysu_message` 等内部函数）用 `ver'<commit sha>'` 锁定。`up` 只更新未 pin 的 3 个视觉插件，不对 pin 插件执行 `git pull`。`zinit` 本体由 `install.sh` 的 `ZINIT_VERSION`（当前 `v3.17.2`）锁定，`up` 不做 `zinit self-update`。
 - **zsh-abbr 持久化禁用**：`ABBR_USER_ABBREVIATIONS_FILE` 指向 `$XDG_STATE_HOME/zsh/abbr-empty-user`（444 只读普通空文件），**不要用 `/dev/null`**（字符设备不满足插件的 `-f` 检查，会导致每次启动执行外部 `mkdir -p`/`touch` 与文件锁，拖慢启动约 45ms）。
 - **补全引擎**：carapace 为主接管主流命令补全，`cd`/`abbr` 等保留原生补全，`zsh-completions` 不在配置中；`compinit` 用 `-C` 跳过 `compaudit`（本机已验证无告警），dump 新鲜度由 `completion.zsh` 的 `zstat` mtime 对比保证。
 - **缩写/函数单一归属**：可展开的归 `lib/abbr.zsh`，含控制流的归 `functions.zsh`；不在 `functions.zsh` 写 alias。
@@ -64,7 +64,7 @@
 3. 新增交互外部命令 hook → `lib/env-hooks.zsh`（同步、优先用 `_zsh_cached_init` 缓存；若缓存脚本含固化 `PATH` 快照必须像 `mise activate` 一样剔除或避免恢复旧 PATH）。
 4. 新增可展开缩写 → `lib/abbr.zsh`；新增函数 → `functions.zsh`。
 5. 机器专用 / 实验性非敏感配置 → `local.zsh`（不入库，用 `local.zsh.example` 作模板）。
-6. 所有变更通过 `shuck` lint（`shuck.toml` 规则），并通过完整 smoke（40 项断言）。
+6. 所有变更通过 `shuck` lint（`shuck.toml` 规则），并通过完整 smoke（48 项断言）。
 7. 不要在 `_zsh_cached_init` 内使用 `emulate -L zsh`（开启 `LOCAL_OPTIONS` 会把被 source 脚本里的 `setopt`，例如 starship 的 `promptsubst`，在函数返回时还原成 off）。
 8. 缓存 `mise activate` 或修改 `lib/abbr.zsh` / `lib/ysu-abbr.zsh` 时，保持 smoke 中的 hook 精确计数、PATH 保留、YSU 防自指断言通过。
 

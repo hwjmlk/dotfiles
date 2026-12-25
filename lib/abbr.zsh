@@ -1,6 +1,6 @@
 # ~/.config/zsh/lib/abbr.zsh —— 全部可展开缩写的唯一来源。
 
-# 用户文件持久化已在 plugins.zsh 中关闭（ABBR_USER_ABBREVIATIONS_FILE=/dev/null）。
+# 用户文件持久化已在 plugins.zsh 中关闭（ABBR_USER_ABBREVIATIONS_FILE 指向只读空文件 abbr-empty-user）。
 # 同步维护普通（非 qqq 编码）键值数组，供 ysu-abbr 直接检索，免去每次执行前的字典转义反查。
 typeset -ga _ZSH_ABBR_KEYS=() _ZSH_ABBR_VALUES=()
 

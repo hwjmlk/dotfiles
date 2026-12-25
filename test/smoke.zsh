@@ -13,7 +13,7 @@ ok()  { print -r -- "[OK]   $1"; pass=$(( pass + 1 )) }
 bad() { print -u2 -r -- "[FAIL] $1"; fail=$(( fail + 1 )) }
 
 # 真实历史文件指纹：测试结束后对比，确保测试零污染。
-real_hist="${HOME}/.local/state/zsh/history"
+real_hist="${XDG_STATE_HOME:-$HOME/.local/state}/zsh/history"
 real_hist_before=
 if [[ -f "$real_hist" ]]; then
   real_hist_before=$(command shasum -a 256 -- "$real_hist" 2>/dev/null || true)
@@ -175,6 +175,15 @@ else
   bad "PATH 含异常或重复目录 → $path_check"
 fi
 
+# _zsh_path_reset 保序：local.zsh 等前置的目录必须保持优先，不能被降级到 /opt/homebrew/bin 之后
+command mkdir -p "$ftmp/prefer"
+reset_out=$(clean_zsh '' 'd="'"$ftmp/prefer"'"; path=("$d" $path); _zsh_path_reset; print -r -- "${path[1]}|${path[(Ie)$d]}"')
+if [[ "$reset_out" == "$ftmp/prefer|1" ]]; then
+  ok '_zsh_path_reset 保序：前置目录仍居首位（local.zsh 优先不被降级）'
+else
+  bad "_zsh_path_reset 破坏了前置顺序 → ${reset_out:-无输出}"
+fi
+
 # ── 密钥分层：非交互不携带，交互 shell 加载 ──
 noninteractive_key=$("${clean_env[@]}" /bin/zsh -c 'print -r -- "${TAVILY_API_KEY:+SET}"')
 if [[ -z "$noninteractive_key" ]]; then
@@ -219,6 +228,14 @@ fi
 [[ "$s_java" == "$HOME/.local/share/mise/installs/java/"* ]] || { bad "zsh -i -c 下 JAVA_HOME 未就绪 → $s_java"; state_bad=1; }
 [[ "$s_hist" == "$tstate/zsh/history" ]] || { bad "测试 HISTFILE 未隔离到沙箱 → $s_hist"; state_bad=1; }
 (( state_bad )) || ok '交互 shell（含 -i -c）：mise/direnv/zoxide hooks 精确计数、JAVA_HOME 与键位全部正确'
+
+# Alt+1~9 语义：PUSHD_MINUS 下必须用 cd -N（与 dirs -v 编号一致），用 cd +N 会从栈底取导致错位
+jump_src=$(clean_zsh -i 'print -r -- "$functions[dirs_jump_3]"')
+if [[ "$jump_src" == *"BUFFER='cd -3'"* ]]; then
+  ok 'Alt+N 目录栈跳转与 dirs -v 编号一致（cd -N，兼容 PUSHD_MINUS）'
+else
+  bad "Alt+N 跳转语义错误 → ${jump_src:-无输出}"
+fi
 
 # 密钥在交互 shell 中从外部 secrets.zsh 正常加载
 if [[ -r "$HOME/.config/zsh-secrets/secrets.zsh" ]]; then
@@ -308,6 +325,65 @@ else
   bad 'compress / extract 往返测试失败'
 fi
 
+# extract 失败路径必须返回非零：文件不存在 / 未知扩展名 / 损坏的压缩包；同时支持 .tar.xz
+# 注：损坏包测试在独立子目录里运行——macOS bsdtar 对非 gzip 文本可能回退按 mtree 解析并创建条目文件，
+# 必须在子目录内隔离，避免向仓库目录写入意外文件。
+command mkdir -p "$ftmp/junk"
+print -r -- not-a-gzip > "$ftmp/bad.tar.gz"
+print -r -- data > "$ftmp/file.unknownext"
+ex_missing_rc=0; extract "$ftmp/missing.gz" >/dev/null 2>&1 || ex_missing_rc=$?
+ex_unknown_rc=0; (cd "$ftmp/junk" && extract "$ftmp/file.unknownext") >/dev/null 2>&1 || ex_unknown_rc=$?
+ex_corrupt_rc=0; (cd "$ftmp/junk" && extract "$ftmp/bad.tar.gz") >/dev/null 2>&1 || ex_corrupt_rc=$?
+command mkdir -p "$ftmp/xz_out" && (cd "$ftmp" && tar cJf xz_src.tar.xz src 2>/dev/null) && \
+  (cd "$ftmp/xz_out" && extract ../xz_src.tar.xz >/dev/null 2>&1) || ex_corrupt_rc=1
+if (( ex_missing_rc != 0 && ex_unknown_rc != 0 && ex_corrupt_rc != 0 )) && [[ -f "$ftmp/xz_out/src/f" ]]; then
+  ok 'extract 对缺失/未知格式/损坏包返回非零，且支持 tar.xz'
+else
+  bad "extract 返回码或 tar.xz 异常 → missing=$ex_missing_rc unknown=$ex_unknown_rc corrupt=$ex_corrupt_rc"
+fi
+
+# .zshenv 在 local.zsh 不存在且在 set -e 脚本中被 source 时，必须返回 0 继续执行
+command mkdir -p "$ftmp/envtest"
+command cp "$ZDOTDIR/.zshenv" "$ftmp/envtest/.zshenv"
+zshenv_rc=0
+zshenv_out=$(env -i HOME="$HOME" PATH="" /bin/zsh -c \
+  'set -e; source "$1"; print -r -- AFTER_ENV' _ "$ftmp/envtest/.zshenv" 2>&1) || zshenv_rc=$?
+if (( zshenv_rc == 0 )) && [[ "$zshenv_out" == AFTER_ENV ]]; then
+  ok '.zshenv 在 local.zsh 缺失时 source 仍返回 0（set -e 兼容）'
+else
+  bad ".zshenv 返回值污染 set -e → rc=$zshenv_rc out=$zshenv_out"
+fi
+
+# up 不自动跑测试，且跳过 ver pin 的插件（只对未 pin 的视觉插件跑 zinit update）
+if [[ "$functions[up]" != *smoke* && "$functions[up]" == *"zinit update --parallel --no-pager Aloxaf/fzf-tab"* ]]; then
+  ok 'up 不调用 smoke 且不更新 ver pin 插件'
+else
+  bad 'up 实现与约定不符（应不含 smoke、仅更新指定未 pin 插件）'
+fi
+
+# gprune-local 默认以 main 为基准而非当前 HEAD：站在未合并 feature 分支上也不误删 main 未合并的分支
+mkdir -p "$ftmp/gp"
+gp_ok=1
+(
+  cd "$ftmp/gp" || exit 1
+  git init -q -b main
+  git -c user.name=t -c user.email=t@t commit -q --allow-empty -m A
+  git branch merged_into_main
+  git checkout -q -b feature
+  git -c user.name=t -c user.email=t@t commit -q --allow-empty -m B
+  git branch merged_only_into_feature
+  gprune-local >/dev/null 2>&1 || exit 1
+  git show-ref --verify -q refs/heads/merged_into_main && exit 1
+  git show-ref --verify -q refs/heads/merged_only_into_feature || exit 1
+  git show-ref --verify -q refs/heads/main || exit 1
+  exit 0
+) || gp_ok=0
+if (( gp_ok )); then
+  ok 'gprune-local 以 main 为基准（未合并分支不误删、当前分支保留）'
+else
+  bad 'gprune-local 基准语义异常'
+fi
+
 mkdir -p "$ftmp/repo/sub"
 if (cd "$ftmp/repo" &&
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t \
@@ -318,6 +394,18 @@ if (cd "$ftmp/repo" &&
   ok 'ginit 初始化仓库，并拒绝子目录与已有提交的仓库'
 else
   bad 'ginit 行为异常'
+fi
+
+# ginit 大文件提示不得误报：>200 文件但无大文件时，非交互拒绝文案不应出现 "50MB"
+# 201 个文件 + ginit 自动生成的 .gitignore = 202 个暂存文件
+command mkdir -p "$ftmp/bigrepo"
+for _gi in {1..201}; do print -r -- x > "$ftmp/bigrepo/f$_gi"; done
+big_rc=0
+big_err=$(cd "$ftmp/bigrepo" && ginit 2>&1) || big_rc=$?
+if (( big_rc != 0 )) && [[ "$big_err" == *"已暂存 202 个文件"* && "$big_err" != *"50MB"* ]]; then
+  ok 'ginit 非交互拦截 >200 文件，且无误报大文件提示'
+else
+  bad "ginit 拦截/提示异常 → rc=$big_rc msg=${big_err:-无输出}"
 fi
 
 # pk 安全性回归：mock lsof 模拟“监听进程 + 外连到该端口的客户端进程”两个真实 sleep 进程。
@@ -389,6 +477,13 @@ if [[ "$user_file" == "$tstate/zsh/abbr-empty-user" && -f "$user_file" && ! -s "
   ok 'zsh-abbr 用户持久化指向只读空普通文件（唯一来源为 abbr.zsh，无 -f 误判开销）'
 else
   bad "zsh-abbr 持久化文件未正确禁用 → user_file=$user_file real_uf_exists=$([[ -f $real_uf ]] && print Y || print N)"
+fi
+
+# 首次创建（如被删除后重建）也必须立即为只读，否则可写窗口内 abbr add 会写入第二事实来源
+if [[ -f "$tstate/zsh/abbr-empty-user" && ! -w "$tstate/zsh/abbr-empty-user" ]]; then
+  ok '隔离 state 中重建的 abbr-empty-user 自动为只读（444）'
+else
+  bad "重建的 abbr-empty-user 可写或缺失 → $(ls -l "$tstate/zsh/abbr-empty-user" 2>&1)"
 fi
 
 # 同名与重复定义检查：仅放行刻意覆盖的同名缩写与编辑器同义缩写。

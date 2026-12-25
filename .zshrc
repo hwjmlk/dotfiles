@@ -38,7 +38,9 @@ ZINIT[ZCOMPDUMP_PATH]="${XDG_CACHE_HOME:-$HOME/.cache}/zinit/zcompdump"
 # polaris 为 zinit 自建二进制前缀，当前未使用；指到缓存目录避免空的 polaris/bin 被插入 PATH 首位。
 ZINIT[ZPFX]="${XDG_CACHE_HOME:-$HOME/.cache}/zinit/zpfx"
 [[ -d "${ZINIT[ZCOMPDUMP_PATH]:h}" ]] || command mkdir -p "${ZINIT[ZCOMPDUMP_PATH]:h}"
-source "${XDG_DATA_HOME:-$HOME/.local/share}/zinit/bin/zinit.zsh"
+if [[ -r "${XDG_DATA_HOME:-$HOME/.local/share}/zinit/bin/zinit.zsh" ]]; then
+  source "${XDG_DATA_HOME:-$HOME/.local/share}/zinit/bin/zinit.zsh"
+fi
 _zsh_path_reset
 
 # ── 模块加载（线性顺序）──
@@ -50,8 +52,10 @@ source "$ZSH_CONF_DIR/lib/tools.zsh"
 source "$ZSH_CONF_DIR/functions.zsh"
 
 # ── 提示符与标题 ──
-_zsh_cached_init starship starship init zsh --print-full-init \
-  || eval "$(starship init zsh --print-full-init)"
+if (( $+commands[starship] )); then
+  _zsh_cached_init starship starship init zsh --print-full-init \
+    || eval "$(starship init zsh --print-full-init)"
+fi
 
 # 本机密钥：仅交互 shell 加载（终端内子进程可继承），非交互 zsh 脚本不携带。
 [[ -r "$XDG_CONFIG_HOME/zsh-secrets/secrets.zsh" ]] && source "$XDG_CONFIG_HOME/zsh-secrets/secrets.zsh"

@@ -25,9 +25,11 @@ setopt COMBINING_CHARS
 # EDITOR 含 "vi" 时 zsh 会切到 vi keymap，使 ^A/^E 变成 self-insert；显式重置为 emacs。
 bindkey -e
 
-# Alt+1~9 跳到目录栈而非 digit-argument。
+# Alt+1~9 跳到目录栈第 N 项（对应 `dirs -v` 的编号，0 为当前目录）。
+# 注意：上面 setopt 了 PUSHD_MINUS，+ 与 - 语义互换，所以这里必须用 `cd -N`；
+# 用 `cd +N` 会从栈底方向取，导致 Alt+1 跳到最旧目录且编号错位。
 for _zsh_i in {1..9}; do
-  eval "dirs_jump_$_zsh_i() { BUFFER='cd +$_zsh_i'; zle accept-line }"
+  eval "dirs_jump_$_zsh_i() { BUFFER='cd -$_zsh_i'; zle accept-line }"
   zle -N "dirs_jump_$_zsh_i"
   bindkey "^[${_zsh_i}" "dirs_jump_$_zsh_i"
 done

@@ -39,15 +39,21 @@ if (( $+functions[zinit] )); then
   zicdreplay
   _comps["zinit"]=_zinit
 else
+  # zinit 缺失时的降级：仍写 ZINIT[ZCOMPDUMP_PATH]（-C 与主路径一致，不写进仓库目录）
   autoload -Uz compinit
-  compinit -i
+  compinit -C -d "${ZINIT[ZCOMPDUMP_PATH]:-${XDG_CACHE_HOME:-$HOME/.cache}/zsh/zcompdump}"
 fi
 
 # ── carapace ──
 # carapace 接管主流命令（如 git/docker/uv/kubectl），未覆盖的少数命令（如 cd/abbr）保留原生补全。
 # 输出含 compdef，须在 compinit 之后加载；init 输出按二进制 mtime 缓存。
-_zsh_cached_init carapace carapace _carapace zsh \
-  || eval "$(carapace _carapace zsh)"
+# overlays 目录影响 carapace 输出，_ZSH_INIT_CACHE_DEPS 把目录与其中最新文件的 mtime 纳入缓存 key。
+if (( $+commands[carapace] )); then
+  _ZSH_INIT_CACHE_DEPS=( "${XDG_CONFIG_HOME:-$HOME/.config}/carapace/overlays" )
+  _zsh_cached_init carapace carapace _carapace zsh \
+    || eval "$(carapace _carapace zsh)"
+  unset _ZSH_INIT_CACHE_DEPS
+fi
 
 # menuselect keymap 在 compinit 之后才存在。
 bindkey -M menuselect '^[^M' .accept-line 2>/dev/null

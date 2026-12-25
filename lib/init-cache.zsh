@@ -17,6 +17,24 @@ _zsh_cached_init() {
   if zmodload -F zsh/stat b:zstat 2>/dev/null; then
     local -a st
     zstat -A st +mtime -- "$bin" 2>/dev/null && key+=" $st[1]"
+    # 可选外部依赖（如 carapace 的 overlays 目录）：调用方设置 _ZSH_INIT_CACHE_DEPS 后清除。
+    # 目录 mtime 只在增删条目时变化，原地编辑文件不变；故同时取目录内最新条目的 mtime 一并纳入 key。
+    if (( ${#_ZSH_INIT_CACHE_DEPS[@]} )); then
+      local dep
+      local -a dst newest
+      for dep in "${_ZSH_INIT_CACHE_DEPS[@]}"; do
+        [[ -e "$dep" ]] || continue
+        if [[ -d "$dep" ]]; then
+          newest=("$dep" "$dep"/*(.Nom[1]))
+        else
+          newest=("$dep")
+        fi
+        zstat -A dst +mtime -- "$newest[1]" 2>/dev/null && key+=" $dep:$dst[1]"
+        if (( ${#newest} > 1 )) && zstat -A dst +mtime -- "$newest[2]" 2>/dev/null; then
+          key+=":$dst[1]"
+        fi
+      done
+    fi
   fi
 
   local head=

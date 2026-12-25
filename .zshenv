@@ -47,24 +47,34 @@ export HOMEBREW_NO_ENV_HINTS=1
 export MISE_YES=1
 
 # ── PATH ──
-# 定义成函数以便 .zshrc 在插件改动 PATH 后重放。规则：
-# 本机/mise/Homebrew 优先 → 外部传入的真实存在绝对目录（排除 zinit polaris）→ 系统目录兜底；去重保首次。
+# 定义成函数以便 .zshrc 在插件改动 PATH 后重放。规则（保序清洗）：
+# 缺失的基础/系统目录前置补齐（空 PATH 时兜底）→ 继承与 local.zsh 的条目保持原顺序
+# （仅过滤非绝对路径、不存在的目录与 zinit polaris）→ typeset -gU 去重保首次。
+# 保序很关键：local.zsh 里 path=(dir $path) 前置的目录（如 ~/.kiri/bin）必须保持优先，
+# 不能被降级到 /opt/homebrew/bin 之后。
 _zsh_path_reset() {
   emulate -L zsh
-  local -a merged
+  local -a seed keep
   local p
-  merged=(
+  seed=(
     "$HOME/.local/bin"
     "$XDG_DATA_HOME/mise/shims"
     /opt/homebrew/bin
     /opt/homebrew/sbin
+    /usr/local/bin
+    /usr/bin
+    /bin
+    /usr/sbin
+    /sbin
   )
-  for p in "${path[@]}"; do
-    [[ "$p" == /* && -d "$p" && "$p" != */polaris/* ]] && merged+=("$p")
+  for p in "${seed[@]}"; do
+    (( ${path[(Ie)$p]} )) || keep+=("$p")
   done
-  merged+=(/usr/local/bin /usr/bin /bin /usr/sbin /sbin)
+  for p in "${path[@]}"; do
+    [[ "$p" == /* && -d "$p" && "$p" != */polaris/* ]] && keep+=("$p")
+  done
   typeset -gU path
-  path=("${merged[@]}")
+  path=("${keep[@]}")
 }
 _zsh_path_reset
 
@@ -75,4 +85,7 @@ fpath=(/opt/homebrew/share/zsh/site-functions $fpath)
 
 # ── 本机私有非敏感配置 ──
 # 密钥不放在此处（本文件会被所有非交互子 shell 读取），改由 .zshrc 交互层加载。
-[[ -r "$ZSH_CONF_DIR/local.zsh" ]] && source "$ZSH_CONF_DIR/local.zsh"
+# 用 if 而非 `[[ -r ]] && source`：local.zsh 不存在时整条 && 返回 1，会在 `set -e` 的调用方触发退出。
+if [[ -r "$ZSH_CONF_DIR/local.zsh" ]]; then
+  source "$ZSH_CONF_DIR/local.zsh"
+fi

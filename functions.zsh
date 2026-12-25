@@ -25,7 +25,8 @@ y() {
     command yazi "$dir" --cwd-file="$tmp"
   fi
   rc=$?
-  IFS= read -r cwd < "$tmp"
+  cwd=
+  IFS= read -r cwd < "$tmp" || true
   command rm -f -- "$tmp"
   (( rc == 0 )) || return $rc
   if [[ -n "$cwd" && "$cwd" != "$PWD" && -d "$cwd" ]]; then
@@ -64,8 +65,9 @@ ginit() {
   command git add -A || return
 
   # 大量文件或超大文件（>50MB）兜底确认，避免一键把大产物/密钥打包进初始提交。
+  # 用 -z 按 NUL 切分，兼容含空格/换行的文件名（按行切分会把单个路径拆碎，导致大小检查失效）。
   local -a staged fst
-  staged=( ${(f)"$(command git diff --cached --name-only)"} )
+  staged=( ${(0)"$(command git diff --cached --name-only -z)"} )
   staged=( ${staged:#} )
   local big_found=0 f
   if zmodload -F zsh/stat b:zstat 2>/dev/null; then
@@ -75,14 +77,17 @@ ginit() {
     done
   fi
   if (( ${#staged} > 200 || big_found )); then
+    # 注意用字符串而非 ${big_found:+...}：0 是非空字符串，:+ 会恒展开导致误报。
+    local big_note=''
+    (( big_found )) && big_note='（含 >50MB 大文件）'
     if [[ -t 0 && -t 1 ]]; then
       local ans
-      print -rn -- "已暂存 ${#staged} 个文件${big_found:+（含 >50MB 大文件）}，确认提交初始 commit？[y/N] " >/dev/tty || return 1
+      print -rn -- "已暂存 ${#staged} 个文件${big_note}，确认提交初始 commit？[y/N] " >/dev/tty || return 1
       read -r ans </dev/tty || return 1
       ans=${ans//$'\r'/}
       [[ "$ans" == [yY] || "$ans" == [yY][eE][sS] ]] || { print -r -- '已取消提交（文件保留在暂存区）'; return 1 }
     else
-      print -u2 -- "已暂存 ${#staged} 个文件${big_found:+（含 >50MB 大文件）}，非交互环境拒绝自动提交（文件保留在暂存区）"
+      print -u2 -- "已暂存 ${#staged} 个文件${big_note}，非交互环境拒绝自动提交（文件保留在暂存区）"
       return 1
     fi
   fi
@@ -96,14 +101,26 @@ gnew() {
   command git checkout -b "$1" && command git push -u origin "$1"
 }
 
-# 删除已合并的本地分支（保留 main/master/develop 与当前分支）。
+# 删除已合并的本地分支（默认以 main 为基准、无 main 退回 master/HEAD；保留基准分支、main/master/develop 与当前分支）。
+# 可传一个分支名作合并基准：gprune-local [基准分支]。
 gprune-local() {
   emulate -L zsh
-  local current branch rc=0
+  (( $# <= 1 )) || { print -u2 -- '用法：gprune-local [基准分支]'; return 2 }
+  local base="${1:-}" current branch cand rc=0
+  if [[ -z "$base" ]]; then
+    for cand in main master; do
+      if command git show-ref --verify -q "refs/heads/$cand"; then
+        base="$cand"
+        break
+      fi
+    done
+    [[ -n "$base" ]] || base=HEAD
+  fi
+  command git rev-parse --verify -q "$base" >/dev/null || { print -u2 -- "无效基准分支：$base"; return 1 }
   current=$(command git rev-parse --abbrev-ref HEAD) || return
-  for branch in ${(f)"$(command git for-each-ref --merged=HEAD --format='%(refname:short)' refs/heads)"}; do
+  for branch in ${(f)"$(command git for-each-ref "--merged=$base" --format='%(refname:short)' refs/heads)"}; do
     (( $#branch )) || continue
-    [[ $branch == "$current" || $branch == main || $branch == master || $branch == develop ]] && continue
+    [[ $branch == "$base" || $branch == "$current" || $branch == main || $branch == master || $branch == develop ]] && continue
     command git branch -d -- "$branch" || rc=1
   done
   return $rc
@@ -148,28 +165,38 @@ bak() {
   print -r -- "$dst"
 }
 
-# 按扩展名解压。
+# 按扩展名解压；任一文件失败/不支持都会记入 rc 并在结束时返回非零。
+# 注：不含 .zst——本机未安装 zstd（Brewfile 未声明），bsdtar --zstd 需要外部 zstd 命令；
+# 如未来需要 zst，先 `brew install zstd` 并在此补回 *.tar.zst 分支与测试。
 extract() {
   emulate -L zsh
   (( $# )) || { print -u2 -- '用法：extract <文件>...'; return 2 }
   local f
+  local rc=0
   for f in "$@"; do
-    [[ -f $f ]] || { print -u2 -- "不是文件：$f"; continue }
+    if [[ ! -f $f ]]; then
+      print -u2 -- "不是文件：$f"
+      rc=1
+      continue
+    fi
     case $f in
-      *.tar.bz2)   command tar xjf "$f" ;;
-      *.tar.gz)    command tar xzf "$f" ;;
-      *.bz2)       command bunzip2 "$f" ;;
-      *.rar)       command 7z x "$f" ;;
-      *.gz)        command gunzip "$f" ;;
-      *.tar)       command tar xf "$f" ;;
-      *.tbz2)      command tar xjf "$f" ;;
-      *.tgz)       command tar xzf "$f" ;;
-      *.zip)       command unzip "$f" ;;
-      *.Z)         command uncompress "$f" ;;
-      *.7z)        command 7z x "$f" ;;
-      *)           print -u2 -- "无法识别的格式：$f" ;;
+      *.tar.bz2)   command tar xjf "$f" || rc=1 ;;
+      *.tar.gz)    command tar xzf "$f" || rc=1 ;;
+      *.tar.xz)    command tar xJf "$f" || rc=1 ;;
+      *.txz)       command tar xJf "$f" || rc=1 ;;
+      *.bz2)       command bunzip2 "$f" || rc=1 ;;
+      *.rar)       command 7z x "$f" || rc=1 ;;
+      *.gz)        command gunzip "$f" || rc=1 ;;
+      *.tar)       command tar xf "$f" || rc=1 ;;
+      *.tbz2)      command tar xjf "$f" || rc=1 ;;
+      *.tgz)       command tar xzf "$f" || rc=1 ;;
+      *.zip)       command unzip "$f" || rc=1 ;;
+      *.Z)         command uncompress "$f" || rc=1 ;;
+      *.7z)        command 7z x "$f" || rc=1 ;;
+      *)           print -u2 -- "无法识别的格式：$f"; rc=1 ;;
     esac
   done
+  return $rc
 }
 
 # 压缩为 tar.gz。
@@ -177,7 +204,7 @@ compress() {
   emulate -L zsh
   (( $# >= 2 )) || { print -u2 -- '用法：compress <目标.tar.gz> <源文件/目录>...'; return 2 }
   local dest="$1"; shift
-  command tar czf "$dest" "$@"
+  command tar czf "$dest" -- "$@"
 }
 
 # ── 进程 ──
@@ -265,25 +292,24 @@ diskinfo() {
 
 # ── 更新 ──
 
-# 更新 Homebrew、mise、uv、zinit 插件、tldr；单步失败不中断，结束后跑 smoke 验证配置健康。
-# 注：zinit 本体版本由 install.sh 的 ZINIT_VERSION 锁定，不在这里 self-update；zsh-abbr 已由 ver 锁定。
+# 更新 Homebrew、mise、uv、zinit 未锁定插件、tldr；单步失败不中断。
+# 注：1) zinit 本体版本由 install.sh 的 ZINIT_VERSION 锁定，不在这里 self-update；
+#     2) zsh-abbr 与 YSU 由 ver pin 锁定，up 只更新未 pin 的视觉类插件，避免对 pin SHA 执行 git pull；
+#     3) 不自动运行 smoke：更新与验证解耦，验证用 `mise run test` 单独跑。
 up() {
   emulate -L zsh
   local rc=0
-  local repo="${ZSH_CONF_DIR:-${ZDOTDIR:-$HOME/.config/zsh}}"
   command brew update || rc=1
   command brew upgrade --greedy-auto-updates || rc=1
   command brew cleanup || rc=1
   command mise upgrade || rc=1
   command mise prune || rc=1
   command uv tool upgrade --all || rc=1
-  zinit update --parallel --no-pager || rc=1
-  command tldr --update || rc=1
-  if [[ -r "$repo/test/smoke.zsh" ]]; then
-    print -r -- '── 更新后配置冒烟验证 ──'
-    ZDOTDIR="$repo" zsh "$repo/test/smoke.zsh" || rc=1
+  if (( $+functions[zinit] )); then
+    zinit update --parallel --no-pager Aloxaf/fzf-tab zsh-users/zsh-autosuggestions zdharma-continuum/fast-syntax-highlighting || rc=1
   fi
-  (( rc == 0 )) || print -u2 -- '部分更新或验证步骤失败，请查看上方输出（仓库可用 git checkout 回退）'
+  command tldr --update || rc=1
+  (( rc == 0 )) || print -u2 -- '部分更新步骤失败，请查看上方输出'
   return $rc
 }
 

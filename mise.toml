@@ -5,6 +5,4 @@
 [tasks]
 lint = "shuck check"
 test = "ZDOTDIR=$PWD zsh test/smoke.zsh"
-# 只报告不改写：shfmt 会把单行守卫拆成多行，-w 会造成大面积无关 diff。
-fmt = "shfmt -d ."
 deps_update = "mise upgrade && mise prune"

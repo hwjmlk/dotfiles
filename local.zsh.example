@@ -3,7 +3,9 @@
 # 密钥放 ~/.config/zsh-secrets/secrets.zsh（权限 600），交互 shell 会自动加载。
 
 # 额外 PATH 请用 path 数组语法：
-# path=("$HOME/.cargo/bin" $path)
+# 前置（优先于 Homebrew/系统目录，如自建 shim）：path=("$HOME/.cargo/bin" $path)
+# 追加（兜底）：path+=("$HOME/.cargo/bin")
+# 修改后记得 typeset -gU path 去重。
 
 # export USE_NEW_PLUGIN=1
 # export DEBUG=1

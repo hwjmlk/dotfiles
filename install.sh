@@ -43,13 +43,15 @@ run() {
 
 # ── 首次启动预热 ──
 # 在临时配置副本的 .zshrc 末尾注册一个排在 precmd 最后的 sentinel hook。
-# zinit 的 Turbo 调度器位于 precmd_functions 首位，因此该 hook 触发时所有 wait'0' 插件已加载完成。
+# zinit 的 Turbo 调度器 @zinit-scheduler 挂在 precmd_functions 中派发 wait'0' 任务（不保证在首位，
+# 实测排在 _direnv_hook 之后）；sentinel 追加在末尾，触发时前面的 hook 与本轮调度均已执行。
+# XDG_STATE_HOME 指向临时目录，避免预热写入真实 HISTFILE 与 abbr 状态；DATA/CACHE 保留真实路径以预热插件与 init 缓存。
 # 相比原先硬编码 sleep 1 发 exit，既不会因慢网络提前打断插件下载，也无需盲等。
 prefetch_runtime() {
   local tmp cfg pid i rc=0
   tmp=$(command mktemp -d "${TMPDIR:-/tmp}/zsh-prefetch.XXXXXX") || return 1
   cfg="$tmp/config"
-  command mkdir -p "$cfg"
+  command mkdir -p "$cfg" "$tmp/state"
   command cp -- "$repo_dir/.zshenv" "$repo_dir/.zshrc" "$repo_dir/starship.toml" \
     "$repo_dir/functions.zsh" "$cfg/"
   command cp -r "$repo_dir/lib" "$cfg/"
@@ -67,12 +69,12 @@ EOF
 
   if ! command -v script >/dev/null 2>&1; then
     command env ZDOTDIR="$cfg" XDG_CONFIG_HOME="$config_home" XDG_DATA_HOME="$data_home" \
-      XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$cache_home" \
+      XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$cache_home" \
       /bin/zsh -i -c exit >"$tmp/prefetch.log" 2>&1
     rc=$?
   else
     command env ZDOTDIR="$cfg" XDG_CONFIG_HOME="$config_home" XDG_DATA_HOME="$data_home" \
-      XDG_STATE_HOME="$state_home" XDG_CACHE_HOME="$cache_home" \
+      XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$cache_home" \
       ZSH_PREFETCH_SENTINEL="$tmp/done" \
       script -q /dev/null /bin/zsh -i >"$tmp/prefetch.log" 2>&1 &
     pid=$!
@@ -129,10 +131,12 @@ if [[ -f "$mise_cfg_source" ]]; then
   if [[ -L "$mise_cfg_target" && "$mise_cfg_target:A" == "$mise_cfg_source:A" ]]; then
     print -r -- '  ✓ 全局 mise/config.toml 已软链到仓库'
   elif [[ -e "$mise_cfg_target" && ! -L "$mise_cfg_target" ]]; then
-    run mv -- "$mise_cfg_target" "$mise_cfg_target.pre-repo.bak"
+    # 备份名带时间戳：重跑不会覆盖第一次留存的原始配置。
+    mise_bak="$mise_cfg_target.pre-repo.$(command date +%Y%m%d_%H%M%S).bak"
+    run mv -- "$mise_cfg_target" "$mise_bak"
     run mkdir -p -- "$config_home/mise"
     run ln -s "$mise_cfg_source" "$mise_cfg_target"
-    print -r -- "  → 原全局 mise 配置已备份为 $mise_cfg_target.pre-repo.bak，并软链到仓库"
+    print -r -- "  → 原全局 mise 配置已备份为 $mise_bak，并软链到仓库"
   else
     run mkdir -p -- "$config_home/mise"
     run ln -s "$mise_cfg_source" "$mise_cfg_target"
