@@ -2,6 +2,15 @@
 # 视觉类插件用 Turbo wait'0' 延迟到首个 prompt 前调度，不占交互启动耗时。
 # zsh-abbr 同步加载：缩写需在 -i -c 脚本中同样可用，且其开销很小（约 3ms）。
 # zinit 未安装时跳过本模块（completion.zsh / .zshrc 已有降级路径）。
+# 未 pin 插件名单提到 zinit 检查之前，保证非交互环境 source functions.zsh 后调用 up 也能读到。
+# up 按此数组逐个更新；与下方未带 ver pin 的 zinit light 项一一对应（smoke 校验同步）。
+if [[ -z ${_ZSH_UNPINNED_PLUGINS+x} ]]; then
+  typeset -g -a _ZSH_UNPINNED_PLUGINS=(
+    Aloxaf/fzf-tab
+    zsh-users/zsh-autosuggestions
+    zdharma-continuum/fast-syntax-highlighting
+  )
+fi
 (( $+functions[zinit] )) || return 0
 
 # 关闭 zsh-abbr 的用户文件持久化：缩写唯一来源是 lib/abbr.zsh，

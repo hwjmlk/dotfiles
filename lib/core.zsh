@@ -65,35 +65,35 @@ bindkey '^[[B' history-beginning-search-forward
 _zsh_tv_pick_file() { command tv files }
 
 # Ctrl+X Ctrl+F：选文件并打开。
-edit_file_widget() {
+_zsh_widget_edit_file() {
   local file
   file=$(_zsh_tv_pick_file) || return
   [[ -n "$file" ]] && BUFFER="${EDITOR:-nvim} ${(q)file}" && zle accept-line
 }
-zle -N edit_file_widget
-bindkey '^X^F' edit_file_widget
+zle -N _zsh_widget_edit_file
+bindkey '^X^F' _zsh_widget_edit_file
 
 # Ctrl+X Ctrl+R：重载配置。
-reload_zsh_widget() {
+_zsh_widget_reload() {
   BUFFER="exec zsh"
   zle accept-line
 }
-zle -N reload_zsh_widget
-bindkey '^X^R' reload_zsh_widget
+zle -N _zsh_widget_reload
+bindkey '^X^R' _zsh_widget_reload
 
 bindkey '^[^M' accept-and-hold
 
 # Ctrl+X Ctrl+C：复制当前命令。
-copy_cmd_widget() {
+_zsh_widget_copy_cmd() {
   print -rn -- "$BUFFER" | pbcopy
   zle -M "已复制到剪贴板：$BUFFER"
 }
-zle -N copy_cmd_widget
-bindkey '^X^C' copy_cmd_widget
+zle -N _zsh_widget_copy_cmd
+bindkey '^X^C' _zsh_widget_copy_cmd
 
 # Ctrl+X Ctrl+V：粘贴剪贴板。
-paste_cmd_widget() {
+_zsh_widget_paste_cmd() {
   LBUFFER+=$(pbpaste)
 }
-zle -N paste_cmd_widget
-bindkey '^X^V' paste_cmd_widget
+zle -N _zsh_widget_paste_cmd
+bindkey '^X^V' _zsh_widget_paste_cmd

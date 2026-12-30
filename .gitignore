@@ -4,6 +4,7 @@ local.zsh
 .workbuddy/
 .workbuddy-ai/
 .pi/
+.openidea/
 .zsh_history
 .zcompdump*
 .zinit/

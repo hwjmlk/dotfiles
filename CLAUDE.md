@@ -22,7 +22,7 @@
 │   ├── completion.zsh            ← 补全初始化（zstat 检查 dump 新鲜度、compinit、carapace、fzf-tab）
 │   ├── plugins.zsh               ← 插件加载（视觉类 Turbo 延迟；zsh-abbr 同步 pin，YSU Turbo pin，均用 ver 锁定 commit）
 │   ├── abbr.zsh                  ← 全部可展开缩写（唯一来源；同时维护公开关联数组 _ZSH_ABBR_MAP 供 YSU/smoke 查询）
-│   ├── env-hooks.zsh             ← mise activate（_zsh_cached_init + _ZSH_INIT_CACHE_FILTER 剔除 PATH 快照行）/ direnv hook（同步缓存）
+│   ├── env-hooks.zsh             ← mise activate（_zsh_cached_init + _ZSH_INIT_CACHE_FILTER 剔除 PATH 快照行，同步缓存）
 │   ├── ysu-abbr.zsh              ← YSU wrapper（包装 abbr-expand-line 记录 _ysu_abbr_keys；O(1) 查表防自指；跳过 1 字符缩写降噪）
 │   └── tools.zsh                 ← zoxide / tv / lazygit / zellij（init 走 _zsh_cached_init）
 ├── local.zsh                     ← 机器专用（非敏感私有变量、额外 PATH、实验开关），**不入库、不放密钥**
@@ -46,10 +46,10 @@
   - `.zshenv` — 所有 zsh 进程。XDG/ZSH_CONF_DIR/ZDOTDIR/PATH/fpath/EDITOR/STARSHIP_CONFIG/工具 XDG 落点/非敏感 `local.zsh`。
     **硬约束：零外部命令、零输出、幂等**
   - `.zshrc` — 仅交互体验。init 缓存、zinit 引导、提示符、键位、同步 hooks 与交互密钥。
-  - `lib/env-hooks.zsh` — `mise activate` 与 `direnv hook` **同步加载**（不走 Turbo null 插件，否则 `zsh -i -c` 拿不到 `JAVA_HOME` 与 `.envrc` 环境；zinit Turbo 任务在 `-i -c` 下不派发）。
+  - `lib/env-hooks.zsh` — `mise activate` **同步加载**（不走 Turbo null 插件，否则 `zsh -i -c` 拿不到 `JAVA_HOME`；zinit Turbo 任务在 `-i -c` 下不派发）。
 - **路径引用**：内部 `source` 与配置路径一律用 `$ZSH_CONF_DIR`（由 `.zshenv` 的 `${(%):-%x}` 解析并处理前导 `~`），不要依赖可能被外部终端集成临时改写的 `$ZDOTDIR`。
 - **PATH 清洗**：`lib` 外的地方不重复改基础 PATH；`_zsh_path_reset` 在 `.zshenv` 与 zinit 之后调用，采用**保序清洗**：空 PATH 时按 seed 顺序兜底；非空时继承与 `local.zsh` 的条目保持原顺序（仅过滤非绝对/不存在目录与 zinit polaris），再把缺失的基础/系统目录**追加到末尾**（不前置，避免最小 PATH 下 `/usr/local/bin`、`/usr/sbin` 反超已有的 `/opt/homebrew/bin`），最后 `typeset -gU` 去重。`local.zsh` 需要优先的目录必须前置 `path=(dir $path)`，不能 `path+=`（会被 `/opt/homebrew/bin` 遮蔽）。`ZPFX` 指向缓存目录避免 polaris/bin 插入 PATH。
-- **工具管理分工**：`Brewfile` 管系统/终端工具，全局 `mise/config.toml` 管语言运行时；Brewfile 与实际 brew leaves 保持一致，`brew bundle check` 通过。
+- **工具管理分工**：`Brewfile` 管系统/终端工具与 macOS 系统增强 cask（`syscl/tap/nolive`，第三方 tap 需先 `brew trust syscl/tap`，安装后一次性执行 `nolive install && nolive grant`，仅授予受限偏好项访问），全局 `mise/config.toml` 管非 Python 运行时/开发工具链与 `uv`；Python 解释器与 Python 工具由 `uv` 管理，不走 mise。Brewfile 与实际 brew leaves 保持一致，`brew bundle check` 通过。
 - **Apple Silicon 固定**：PATH 硬编码 `/opt/homebrew`，无跨平台兼容层。
 - **插件与版本锁定**：视觉类插件用 Turbo `wait'0'` 延迟加载；`zsh-abbr`（同步，session 字典编码非稳定 API）与 `zsh-you-should-use`（Turbo，`ysu-abbr.zsh` 依赖 `ysu_message` 等内部函数）用 `ver'<commit sha>'` 锁定。`up` 只更新未 pin 的 3 个视觉插件，不对 pin 插件执行 `git pull`。`zinit` 本体由 `install.sh` 的 `ZINIT_VERSION`（当前 `v3.17.2`）锁定，`up` 不做 `zinit self-update`。
 - **zsh-abbr 持久化禁用**：`ABBR_USER_ABBREVIATIONS_FILE` 指向 `$XDG_STATE_HOME/zsh/abbr-empty-user`（444 只读普通空文件），**不要用 `/dev/null`**（字符设备不满足插件的 `-f` 检查，会导致每次启动执行外部 `mkdir -p`/`touch` 与文件锁，拖慢启动约 45ms）。
@@ -75,6 +75,7 @@ mise run lint        # shuck check
 mise run test        # smoke（隔离 HISTFILE/CACHE，含 pk 安全、密钥分层、YSU、abbr 等断言）
 zsh -i -c exit       # 交互式启动无报错、无输出泄漏
 ./install.sh         # 修改 install.sh / zinit 版本后跑完整安装与预热验证
+nolive install && nolive grant  # 新装 NoLive cask 后的一次性初始化与授权（GUI 确认）
 ```
 
 ## 禁止事项

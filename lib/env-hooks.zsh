@@ -1,6 +1,6 @@
-# ~/.config/zsh/lib/env-hooks.zsh —— mise 与 direnv 集成（同步加载）。
+# ~/.config/zsh/lib/env-hooks.zsh —— mise 集成（同步加载）。
 # 不走 Turbo wait'0' 的原因：
-#   1) zinit Turbo 任务在 `zsh -i -c` 下不会派发，导致 JAVA_HOME 等 mise env 与 .envrc 缺失；
+#   1) zinit Turbo 任务在 `zsh -i -c` 下不会派发，导致 JAVA_HOME 等 mise env 缺失；
 #   2) 同步加载后首 prompt 与用户第一行命令即可拿到完整环境。
 # 非交互 shell 已由 .zshenv 的 mise shims 提供基础运行时，此处仅处理交互 shell。
 [[ -o interactive ]] || return 0
@@ -17,8 +17,4 @@ if (( $+commands[mise] )); then
     _zsh_cached_init mise_activate mise activate zsh || eval "$(command mise activate zsh)"
   unset _ZSH_INIT_CACHE_FILTER
   unfunction _zsh_strip_mise_path
-fi
-
-if (( $+commands[direnv] )); then
-  _zsh_cached_init direnv_hook direnv hook zsh || eval "$(command direnv hook zsh)"
 fi

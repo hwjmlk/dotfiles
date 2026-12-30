@@ -20,7 +20,7 @@
   }
 }
 
-# 预构建 值→缩写键列表 反向索引：preexec 时对 typed 逐词去尾查表（O(词数)），不再每次遍历全表。
+# 预构建 值→缩写键列表 反向索引：preexec 时对 typed 逐词去尾查表（O(词数)），避免每次遍历全表。
 typeset -gA _ZSH_ABBR_BY_VALUE=()
 () {
   emulate -L zsh

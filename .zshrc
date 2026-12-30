@@ -45,7 +45,7 @@ _zsh_path_reset
 # ── 模块加载（线性顺序）──
 source "$ZSH_CONF_DIR/lib/completion.zsh"
 source "$ZSH_CONF_DIR/lib/plugins.zsh"
-# mise / direnv 同步加载：保证 zsh -i -c 与首 prompt 时 JAVA_HOME、.envrc 等环境均已就绪。
+# mise 同步加载：保证 zsh -i -c 与首 prompt 时 JAVA_HOME 等环境均已就绪。
 source "$ZSH_CONF_DIR/lib/env-hooks.zsh"
 source "$ZSH_CONF_DIR/lib/tools.zsh"
 source "$ZSH_CONF_DIR/functions.zsh"

@@ -5,18 +5,31 @@ pnpm = "latest"
 bun = "latest"
 deno = "latest"
 
-# Python 生态
-python = "latest"
-uv = "latest"
-
 # Java 生态
 java = "temurin-25"
 maven = "latest"
 eclipse-jdtls = "latest"
+gradle = "latest"
 
+# 通用开发工具链
+shellcheck = "latest"
+hadolint = "latest"
+shfmt = "latest"
 dprint = "latest"
 rumdl = "latest"
-gradle = "9.9.4"
+google-java-format = "latest"
+checkstyle = "latest"
+
+# 前端工具链
+"npm:prettier" = "latest"
+"npm:eslint" = "latest"
+"npm:typescript" = "latest"
+"npm:@vtsls/language-server" = "latest"
+"npm:@vue/language-server" = "latest"
+
+# Python 入口：uv 管解释器、工具与项目（见 uv python list、uv tool list）
+uv = "latest"
+lychee = "latest"
 
 [settings]
 minimum_release_age = "7d"

@@ -5,4 +5,4 @@
 [tasks]
 lint = "shuck check"
 test = "ZDOTDIR=$PWD zsh test/smoke.zsh"
-deps_update = "mise upgrade && mise prune"
+deps_update = "mise upgrade && mise prune && uv python upgrade && uv tool upgrade --all"

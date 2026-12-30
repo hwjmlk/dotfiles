@@ -4,7 +4,7 @@
 set -eu
 set -o pipefail
 
-# 锁定的 zinit 版本（升级时修改此 tag 后重跑 install.sh；日常 `up` 不再自行替换 zinit 本体）。
+# 锁定的 zinit 版本（升级时修改此 tag 后重跑 install.sh；日常 `up` 不替换 zinit 本体）。
 ZINIT_VERSION='v3.17.2'
 
 # ── 参数解析 ──
@@ -32,7 +32,7 @@ state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 
 # ── dry-run 包装 ──
-run() {
+run_step() {
   if ((DRY_RUN)); then
     print -r -- "[dry-run] $*"
   else
@@ -40,12 +40,34 @@ run() {
   fi
 }
 
+# 幂等建立仓库软链：已指向源文件跳过；悬空或指向别处的软链先删再建；普通文件带时间戳备份后再建。
+# 用 -ef 比较真实目标文件，兼容相对路径软链。
+ensure_symlink() {
+  local source="$1" target="$2" label="$3"
+  if [[ -L "$target" && "$target" -ef "$source" ]]; then
+    print -r -- "  ✓ $label 已软链到仓库"
+    return 0
+  fi
+  if [[ -L "$target" ]]; then
+    # 悬空或指向别处的软链：先移除再重建，避免 ln -s 报 File exists 导致 set -e 退出。
+    run_step rm -f -- "$target"
+  elif [[ -e "$target" ]]; then
+    # 备份名带时间戳：重跑不会覆盖第一次留存的原始配置。
+    local backup="$target.pre-repo.$(command date +%Y%m%d_%H%M%S).bak"
+    run_step mv -- "$target" "$backup"
+    print -r -- "  → 原 $label 已备份为 $backup"
+  fi
+  run_step mkdir -p -- "${target:h}"
+  run_step ln -s "$source" "$target"
+  print -r -- "  → 已软链 $label 到仓库"
+}
+
 # ── 首次启动预热 ──
 # 在临时配置副本的 .zshrc 末尾注册一个排在 precmd 最后的 sentinel hook。
 # zinit 的 Turbo 调度器 @zinit-scheduler 挂在 precmd_functions 中派发 wait'0' 任务（不保证在首位，
-# 实测排在 _direnv_hook 之后）；sentinel 追加在末尾，触发时前面的 hook 与本轮调度均已执行。
+# sentinel 追加在末尾，触发时前面的 hook 与本轮调度均已执行）。
 # XDG_STATE_HOME 指向临时目录，避免预热写入真实 HISTFILE 与 abbr 状态；DATA/CACHE 保留真实路径以预热插件与 init 缓存。
-# 相比原先硬编码 sleep 1 发 exit，既不会因慢网络提前打断插件下载，也无需盲等。
+# 以 sentinel 就绪为准退出，不会因慢网络提前打断插件下载，也无需盲等固定秒数。
 prefetch_runtime() {
   local tmp cfg pid i rc=0
   tmp=$(command mktemp -d "${TMPDIR:-/tmp}/zsh-prefetch.XXXXXX") || return 1
@@ -66,37 +88,44 @@ autoload -Uz add-zsh-hook
 add-zsh-hook precmd _zsh_prefetch_done
 EOF
 
-  if ! command -v script >/dev/null 2>&1; then
-    print -u2 -r -- '警告：未找到 script 命令，回退为非 PTY 预热（Turbo 插件可能未在本次预热中加载）。'
-    command env ZDOTDIR="$cfg" XDG_CONFIG_HOME="$config_home" XDG_DATA_HOME="$data_home" \
-      XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$cache_home" \
-      /bin/zsh -i -c exit >"$tmp/prefetch.log" 2>&1
-    rc=$?
-  else
-    command env ZDOTDIR="$cfg" XDG_CONFIG_HOME="$config_home" XDG_DATA_HOME="$data_home" \
-      XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$cache_home" \
-      ZSH_PREFETCH_SENTINEL="$tmp/done" \
-      script -q /dev/null /bin/zsh -i >"$tmp/prefetch.log" 2>&1 &
-    pid=$!
-    # 最长等待 120 秒（首次 clone 插件较慢）；sentinel 就绪后 zsh 会自行 exit，script 随之结束。
-    for (( i = 0; i < 600; ++i )); do
-      [[ -s "$tmp/done" ]] && break
-      if ! kill -0 "$pid" 2>/dev/null; then break; fi
-      sleep 0.2
-    done
-    if [[ ! -s "$tmp/done" ]]; then
+  # 用 zsh 原生 `{ ... } always { ... }` 统一兜底：任意分支 return 或中断都回收子进程并清理 $tmp，
+  # 无需在各提前返回分支手写 rm -rf。注意 zsh 关键字是 `always` 而非 `try`。
+  {
+    local timeout_seconds=120 poll_interval_s=0.2
+    integer max_ticks=$(( timeout_seconds * 5 ))
+    if ! command -v script >/dev/null 2>&1; then
+      print -u2 -r -- '警告：未找到 script 命令，回退为非 PTY 预热（Turbo 插件可能未在本次预热中加载）。'
+      command env ZDOTDIR="$cfg" XDG_CONFIG_HOME="$config_home" XDG_DATA_HOME="$data_home" \
+        XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$cache_home" \
+        /bin/zsh -i -c exit >"$tmp/prefetch.log" 2>&1 || rc=$?
+    else
+      command env ZDOTDIR="$cfg" XDG_CONFIG_HOME="$config_home" XDG_DATA_HOME="$data_home" \
+        XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$cache_home" \
+        ZSH_PREFETCH_SENTINEL="$tmp/done" \
+        script -q /dev/null /bin/zsh -i >"$tmp/prefetch.log" 2>&1 &
+      pid=$!
+      # 首次 clone 插件较慢，按命名超时常量上限等待；sentinel 就绪后 zsh 会自行 exit，script 随之结束。
+      for (( i = 0; i < max_ticks; ++i )); do
+        [[ -s "$tmp/done" ]] && break
+        if ! kill -0 "$pid" 2>/dev/null; then break; fi
+        command sleep "$poll_interval_s"
+      done
+      if [[ ! -s "$tmp/done" ]]; then
+        print -u2 -r -- '预热超时或交互 shell 提前退出，日志：'
+        command cat -- "$tmp/prefetch.log" >&2
+        return 1
+      fi
+      wait "$pid" 2>/dev/null || rc=$?
+    fi
+    (( rc != 0 )) && command cat -- "$tmp/prefetch.log" >&2
+    return $rc
+  } always {
+    if [[ -n "${pid:-}" ]]; then
       kill "$pid" 2>/dev/null || true
       wait "$pid" 2>/dev/null || true
-      print -u2 -r -- '预热超时或交互 shell 提前退出，日志：'
-      command cat -- "$tmp/prefetch.log" >&2
-      command rm -rf -- "$tmp"
-      return 1
     fi
-    wait "$pid" 2>/dev/null || rc=$?
-  fi
-  (( rc != 0 )) && command cat -- "$tmp/prefetch.log" >&2
-  command rm -rf -- "$tmp"
-  return $rc
+    command rm -rf -- "$tmp"
+  }
 }
 
 # ── 平台与依赖检查 ──
@@ -113,65 +142,44 @@ fi
 
 # ── 家目录入口 ──
 print -r -- '链接入口文件…'
-zshenv_target="$HOME/.zshenv"
-zshenv_source="$repo_dir/.zshenv"
-if [[ -L "$zshenv_target" && -e "$zshenv_target" && "$zshenv_target:A" == "$zshenv_source:A" ]]; then
-  print -r -- '  ✓ .zshenv 已正确链接'
-elif [[ ! -e "$zshenv_target" && ! -L "$zshenv_target" ]]; then
-  run ln -s "$zshenv_source" "$zshenv_target" && { ((DRY_RUN)) || print -r -- '  → 已链接 .zshenv'; }
-else
-  print -u2 -r -- "入口文件 $zshenv_target 被占用，无法完成安装；请先手动处理后再重跑。"
-  if (( ! DRY_RUN )); then exit 1; fi
-fi
+ensure_symlink "$repo_dir/.zshenv" "$HOME/.zshenv" ".zshenv"
 
 # ── 全局 mise 配置软链（纳入仓库版本管理）──
-mise_cfg_target="$config_home/mise/config.toml"
-mise_cfg_source="$repo_dir/mise/config.toml"
-if [[ -f "$mise_cfg_source" ]]; then
-  if [[ -L "$mise_cfg_target" && -e "$mise_cfg_target" && "$mise_cfg_target:A" == "$mise_cfg_source:A" ]]; then
-    print -r -- '  ✓ 全局 mise/config.toml 已软链到仓库'
-  elif [[ -L "$mise_cfg_target" && ! -e "$mise_cfg_target" ]]; then
-    # 悬空软链：先移除再重建，避免 ln -s 报 File exists 导致 set -e 退出。
-    run rm -f -- "$mise_cfg_target"
-    run mkdir -p -- "$config_home/mise"
-    run ln -s "$mise_cfg_source" "$mise_cfg_target"
-    print -r -- '  → 已清理悬空软链并重新软链全局 mise/config.toml 到仓库'
-  elif [[ -e "$mise_cfg_target" && ! -L "$mise_cfg_target" ]]; then
-    # 备份名带时间戳：重跑不会覆盖第一次留存的原始配置。
-    mise_bak="$mise_cfg_target.pre-repo.$(command date +%Y%m%d_%H%M%S).bak"
-    run mv -- "$mise_cfg_target" "$mise_bak"
-    run mkdir -p -- "$config_home/mise"
-    run ln -s "$mise_cfg_source" "$mise_cfg_target"
-    print -r -- "  → 原全局 mise 配置已备份为 $mise_bak，并软链到仓库"
-  else
-    run mkdir -p -- "$config_home/mise"
-    run ln -s "$mise_cfg_source" "$mise_cfg_target"
-    print -r -- '  → 已软链全局 mise/config.toml 到仓库'
-  fi
+if [[ -f "$repo_dir/mise/config.toml" ]]; then
+  ensure_symlink "$repo_dir/mise/config.toml" "$config_home/mise/config.toml" "全局 mise/config.toml"
 fi
 
 # ── local.zsh ──
 if [[ ! -f "$repo_dir/local.zsh" ]]; then
   if [[ -f "$repo_dir/local.zsh.example" ]]; then
-    run cp -- "$repo_dir/local.zsh.example" "$repo_dir/local.zsh"
+    run_step cp -- "$repo_dir/local.zsh.example" "$repo_dir/local.zsh"
   else
-    run touch "$repo_dir/local.zsh"
+    run_step touch "$repo_dir/local.zsh"
   fi
   ((DRY_RUN)) || print -r -- '  → 已创建 local.zsh（按需填入本机非敏感私有配置；密钥放 ~/.config/zsh-secrets/secrets.zsh）'
 fi
 if [[ -f "$repo_dir/local.zsh" ]]; then
-  run chmod 600 "$repo_dir/local.zsh"
+  run_step chmod 600 "$repo_dir/local.zsh"
 fi
 
 # ── 安装工具 ──
-run mkdir -p "$state_home/zsh"
+run_step mkdir -p "$state_home/zsh"
 # zsh-abbr 禁用持久化用的只读普通空文件（满足 -f 判断并阻断写入，避免 /dev/null 触发外部 mkdir/touch）。
 if [[ ! -f "$state_home/zsh/abbr-empty-user" ]]; then
-  run touch "$state_home/zsh/abbr-empty-user"
+  run_step touch "$state_home/zsh/abbr-empty-user"
 fi
-run chmod 444 "$state_home/zsh/abbr-empty-user"
-run brew bundle --file "$repo_dir/Brewfile"
-(cd "$repo_dir" && run mise install)
+run_step chmod 444 "$state_home/zsh/abbr-empty-user"
+# 第三方 tap cask（NoLive）需先信任，否则 brew bundle 无法加载对应 cask。
+run_step brew trust syscl/tap
+run_step brew bundle --file "$repo_dir/Brewfile"
+print -r -- '提示：NoLive 安装后需手动完成初始化与授权（可能弹出系统授权框）：nolive install && nolive grant'
+(cd "$repo_dir" && run_step mise install)
+# Python 层：uv 的默认解释器与常驻工具（uv 本身由 mise 管理）。
+# 注：uv tool install 一次只接受单个包，多包同传会报 unexpected argument 并以 2 退出。
+(cd "$repo_dir" && run_step mise exec -- uv python install --default 3.13)
+for py_tool in ruff basedpyright yamllint fonttools; do
+  (cd "$repo_dir" && run_step mise exec -- uv tool install --python 3.13 "$py_tool")
+done
 
 # ── zinit 引导与版本锁定 ──
 zinit_root="$data_home/zinit"
@@ -180,8 +188,8 @@ if [[ -d "$zinit_bin/.git" ]]; then
   current_zinit_ref=$(command git -C "$zinit_bin" describe --tags --exact-match 2>/dev/null || true)
   if [[ "$current_zinit_ref" != "$ZINIT_VERSION" ]]; then
     print -r -- "将 zinit 对齐到锁定版本 $ZINIT_VERSION（当前：${current_zinit_ref:-非 tag HEAD}）…"
-    run git -C "$zinit_bin" fetch --tags origin
-    run git -C "$zinit_bin" checkout -q "$ZINIT_VERSION"
+    run_step git -C "$zinit_bin" fetch --tags origin
+    run_step git -C "$zinit_bin" checkout -q "$ZINIT_VERSION"
   else
     print -r -- "  ✓ zinit 已处于锁定版本 $ZINIT_VERSION"
   fi
@@ -189,13 +197,13 @@ elif [[ -e "$zinit_bin" ]]; then
   print -u2 -r -- "zinit 目录已存在但不是 Git 仓库：$zinit_bin"
   exit 1
 else
-  run mkdir -p "$zinit_root"
-  run git clone --branch "$ZINIT_VERSION" --depth 1 https://github.com/zdharma-continuum/zinit.git "$zinit_bin"
+  run_step mkdir -p "$zinit_root"
+  run_step git clone --branch "$ZINIT_VERSION" --depth 1 https://github.com/zdharma-continuum/zinit.git "$zinit_bin"
 fi
 
 # ── zinit 字节码 ──
 for zinit_file in "$zinit_bin"/*.zsh(N) "$zinit_bin"/share/git-process-output.zsh(N); do
-  run zcompile -U "$zinit_file"
+  run_step zcompile -U "$zinit_file"
 done
 
 # 核心配置不做 zcompile：同名源文件存在时 zsh 只读源文件，.zwc 无效，

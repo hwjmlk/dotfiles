@@ -41,17 +41,18 @@ take() {
 y() {
   emulate -L zsh
   (( $# <= 1 )) || { print -u2 -- '用法：y [目录或 zoxide 查询]'; return 2 }
-  local tmp cwd dir rc
+  local tmp cwd target
   tmp=$(command mktemp "${TMPDIR:-/tmp}/yazi-cwd.XXXXXX") || return 1
-  if (( $# == 0 )); then
-    command yazi --cwd-file="$tmp"
-  elif [[ -d "$1" ]]; then
-    command yazi "$1" --cwd-file="$tmp"
-  else
-    dir=$(command zoxide query -- "$1") || { command rm -f -- "$tmp"; return 1 }
-    command yazi "$dir" --cwd-file="$tmp"
+  if (( $# == 1 )); then
+    if [[ -d "$1" ]]; then
+      target="$1"
+    else
+      target=$(command zoxide query -- "$1") || { command rm -f -- "$tmp"; return 1 }
+    fi
   fi
-  rc=$?
+  # target 未设置或为空时 :+ 不展开，保证无参调用不会多传一个空目录参数
+  command yazi ${target:+"$target"} --cwd-file="$tmp"
+  local rc=$?
   cwd=
   IFS= read -r cwd < "$tmp" || true
   command rm -f -- "$tmp"
@@ -59,6 +60,97 @@ y() {
   if [[ -n "$cwd" && "$cwd" != "$PWD" && -d "$cwd" ]]; then
     builtin cd -- "$cwd"
   fi
+}
+
+# ── 常用配置文件 ──
+
+# 收集可用配置文件并写入 $reply 数组：仓库内按规则派生，工具配置走白名单，
+# local.zsh 可用 CONF_EXTRA_FILES=(...) 追加（写展开后的绝对路径，如 "$HOME/..."）。
+_conf_candidate_files() {
+  emulate -L zsh
+  local f
+  local -a files=(
+    "$ZSH_CONF_DIR"/.zshenv "$ZSH_CONF_DIR"/.zshrc
+    "$ZSH_CONF_DIR"/*.zsh(N) "$ZSH_CONF_DIR"/lib/*.zsh(N)
+    "$ZSH_CONF_DIR"/*.toml(N) "$ZSH_CONF_DIR"/mise/config.toml
+    "$ZSH_CONF_DIR"/Brewfile "$ZSH_CONF_DIR"/install.sh
+    "$ZSH_CONF_DIR"/README.md "$ZSH_CONF_DIR"/CLAUDE.md
+    "$ZSH_CONF_DIR"/local.zsh "$ZSH_CONF_DIR"/.editorconfig "$ZSH_CONF_DIR"/.gitignore
+    "$XDG_CONFIG_HOME"/television/config.toml
+    "$XDG_CONFIG_HOME"/ghostty/config.ghostty
+    "$XDG_CONFIG_HOME"/yazi/yazi.toml "$XDG_CONFIG_HOME"/yazi/keymap.toml "$XDG_CONFIG_HOME"/yazi/init.lua
+    "$XDG_CONFIG_HOME"/lazygit/config.yml
+    "$XDG_CONFIG_HOME"/ov/config.yaml
+    "$XDG_CONFIG_HOME"/nvim/init.lua "$XDG_CONFIG_HOME"/nvim/stylua.toml
+    "$XDG_CONFIG_HOME"/zsh-secrets/secrets.zsh "$HOME"/.gitconfig
+    "${CONF_EXTRA_FILES[@]}"
+  )
+  reply=()
+  for f in "${files[@]}"; do
+    [[ -f "$f" ]] && reply+=("${f:A}")
+  done
+  reply=("${(@u)reply}")
+}
+
+# 敏感文件禁预览 glob 规则写入 $reply：默认覆盖密钥/凭据路径，local.zsh 可用 CONF_NO_PREVIEW 追加。
+_conf_no_preview_patterns() {
+  emulate -L zsh
+  local pat
+  local -a patterns=(
+    '*/zsh-secrets/*'
+    '*/.ssh/*'
+    '*/.netrc'
+    '*/.git-credentials'
+    '*/.aws/credentials'
+    '*/.kube/config'
+    '*/.config/gh/hosts.yml'
+    '*/.docker/config.json'
+    '*/.npmrc'
+    '*/.pypirc'
+    "${CONF_NO_PREVIEW[@]}"
+  )
+  reply=()
+  for pat in "${patterns[@]}"; do
+    [[ -n "$pat" ]] && reply+=("$pat")
+  done
+}
+
+# 按真实路径去重后交给 fzf 预览并打开，可选传初始查询（多词空格 AND，如 conf zsh lib）。
+# 密钥与常见凭据路径默认禁用预览；任意文件走 vf / Ctrl+X Ctrl+F，目录走 z / Alt+C / y。
+conf() {
+  emulate -L zsh
+  _conf_candidate_files
+  local -a picked=("${reply[@]}")
+  (( ${#picked[@]} )) || { print -u2 -- 'conf：清单中没有可用文件'; return 1 }
+
+  # 预览脚本把禁预览模式作为位置参数逐个匹配，模式经 ${(q)} 转义后只作参数传入，不拼进 shell 代码。
+  _conf_no_preview_patterns
+  local preview_script p
+  preview_script='
+file="$1"
+shift
+for pat in "$@"; do
+  if [[ -n "$pat" && "$file" == ${~pat} ]]; then
+    print -r -- "[敏感文件，已禁用预览]"
+    exit 0
+  fi
+done
+bat --color=always --style=plain --paging=never -- "$file"
+'
+  local -a quoted_pats=()
+  for p in "${reply[@]}"; do
+    quoted_pats+=("${(q)p}")
+  done
+  local preview_cmd="zsh -c ${(q)preview_script} _ {}"
+  (( ${#quoted_pats[@]} )) && preview_cmd+=" ${(j: :)quoted_pats}"
+
+  local selected
+  selected=$(printf '%s\n' "${picked[@]}" | command fzf --height 60% --reverse \
+    --query "$*" \
+    --bind 'ctrl-y:execute-silent(print -rn -- {} | pbcopy)+abort' \
+    --bind 'ctrl-o:execute-silent(open {})' \
+    --preview "$preview_cmd") || return
+  [[ -n "$selected" ]] && "${EDITOR:-nvim}" "$selected"
 }
 
 # ── Git ──
@@ -96,14 +188,15 @@ ginit() {
   local -a staged fst
   staged=( ${(0)"$(command git diff --cached --name-only -z)"} )
   staged=( ${staged:#} )
+  local max_auto_files=200 max_auto_bytes=$(( 50 * 1024 * 1024 ))
   local big_found=0 f
   if zmodload -F zsh/stat b:zstat 2>/dev/null; then
     for f in "${staged[@]}"; do
       [[ -f "$f" ]] || continue
-      zstat -A fst +size -- "$f" 2>/dev/null && (( fst[1] > 52428800 )) && { big_found=1; break }
+      zstat -A fst +size -- "$f" 2>/dev/null && (( fst[1] > max_auto_bytes )) && { big_found=1; break }
     done
   fi
-  if (( ${#staged} > 200 || big_found )); then
+  if (( ${#staged} > max_auto_files || big_found )); then
     # 注意用字符串而非 ${big_found:+...}：0 是非空字符串，:+ 会恒展开导致误报。
     local big_note=''
     (( big_found )) && big_note='（含 >50MB 大文件）'
@@ -183,12 +276,12 @@ gfix() {
 
 # ── 文件 ──
 
-# 用 Television 选文件并用 Neovim 打开。
+# 用 Television 选文件并用 $EDITOR（默认 nvim）打开。
 vf() {
   emulate -L zsh
   local file
   file=$(_zsh_tv_pick_file) || return
-  [[ -n "$file" ]] && command nvim "$file"
+  [[ -n "$file" ]] && "${EDITOR:-nvim}" "$file"
 }
 
 # 创建带时间戳的备份，重名时追加序号。
@@ -260,20 +353,35 @@ compress() {
 # ── 进程 ──
 
 # 内部：结束指定 PID 列表；首参为信号（-TERM / -KILL），其余为 PID。
-# TTY 下交互确认，PSK_YES=1（或 PK_YES=1）跳过确认。
+# TTY 下交互确认，统一环境变量 ZSH_KILL_YES=1 跳过确认（psk / pk 共用）。
 _zsh_kill_pids() {
   emulate -L zsh
   local sig="$1"
   shift
   local -a pids=("$@")
   command ps -p "${(j:,:)pids}" -o pid=,command= 2>/dev/null
-  if [[ -z "${PSK_YES:-}" && -z "${PK_YES:-}" ]]; then
+  if [[ -z "${ZSH_KILL_YES:-}" ]]; then
     _zsh_confirm '确认结束以上进程？[y/N] ' || { print -r -- '已取消'; return 1; }
   fi
   command kill "$sig" -- "${pids[@]}"
 }
 
-# 按模式结束进程；TTY 下确认，PSK_YES=1 跳过。
+# 筛选仍在运行的 PID 写入 $reply：ps STAT 以 Z 开头表示已终止待回收的僵尸进程，不算存活。
+_zsh_running_pids() {
+  emulate -L zsh
+  reply=()
+  (( $# )) || return 0
+  local -a pids=("$@")
+  local line
+  local -a fields
+  for line in "${(@f)$(command ps -p "${(j:,:)pids}" -o pid=,stat= 2>/dev/null)}"; do
+    fields=( ${=line} )
+    (( ${#fields[@]} >= 2 )) || continue
+    [[ "${fields[2]}" != Z* ]] && reply+=("${fields[1]}")
+  done
+}
+
+# 按模式结束进程；TTY 下确认，ZSH_KILL_YES=1 跳过。
 psk() {
   emulate -L zsh
   local pattern="${1:-}"
@@ -290,8 +398,9 @@ psk() {
   _zsh_kill_pids -TERM "${pids[@]}"
 }
 
-# 结束监听指定 TCP 端口的进程（默认 SIGTERM 优雅退出，传 -9 用 SIGKILL）。
+# 结束监听指定 TCP 端口的进程（默认 SIGTERM 优雅退出，传 -9 用 SIGKILL；ZSH_KILL_YES=1 跳过确认）。
 # 严格限定 -sTCP:LISTEN：绝不误杀本机主动外连到该端口的客户端进程。
+# 发送信号后轮询确认进程真正退出（默认最多等 2000ms，可用 PK_TIMEOUT_MS 调整）再报“已结束”。
 pk() {
   emulate -L zsh
   local sig=-TERM port
@@ -308,7 +417,22 @@ pk() {
   local -a pids=( ${=filtered} )
   (( $#pids )) || { print -u2 -- "端口 $port 无 TCP 监听进程"; return 1 }
   print -r -- "端口 $port 监听进程：${(j:,:)pids}"
-  _zsh_kill_pids "$sig" "${pids[@]}" && print -r -- "已结束端口 $port 上的监听进程"
+  _zsh_kill_pids "$sig" "${pids[@]}" || return $?
+
+  integer timeout_ms="${PK_TIMEOUT_MS:-2000}" waited_ms=0
+  local -a remaining=("${pids[@]}")
+  while true; do
+    _zsh_running_pids "${remaining[@]}"
+    remaining=("${reply[@]}")
+    (( ${#remaining[@]} == 0 )) && break
+    if (( waited_ms >= timeout_ms )); then
+      print -u2 -- "pk：信号已发送但进程未在 ${timeout_ms}ms 内退出（PID: ${(j:,:)remaining}），可加 -9 强制结束"
+      return 1
+    fi
+    command sleep 0.1
+    (( waited_ms += 100 ))
+  done
+  print -r -- "已结束端口 $port 上的监听进程"
 }
 
 # ── 系统信息 ──
@@ -348,10 +472,18 @@ up() {
     command mise prune || failed+=('mise prune')
   fi
   if (( $+commands[uv] )); then
+    command uv python upgrade || failed+=('uv python upgrade')
     command uv tool upgrade --all || failed+=('uv tool upgrade')
   fi
+  # 注：不要给 zinit update 加并行标志——它表示「并发更新全部对象」，且会把其后的第一个非选项参数
+  # 当作并发数（zinit.zsh: `OPTS[value]=${1:-15}`）；与插件名同传会把插件名当算术表达式求值（division by zero）。
+  # 非并行模式一次只接受单个插件，故逐个更新。
   if (( $+functions[zinit] )); then
-    zinit update --parallel --no-pager Aloxaf/fzf-tab zsh-users/zsh-autosuggestions zdharma-continuum/fast-syntax-highlighting || failed+=('zinit plugins')
+    local plugin
+    for plugin in "${_ZSH_UNPINNED_PLUGINS[@]}"; do
+      [[ -n "$plugin" ]] || continue
+      zinit update --no-pager "$plugin" || failed+=("zinit $plugin")
+    done
   fi
   if (( $+commands[tldr] )); then
     command tldr --update || failed+=('tldr update')

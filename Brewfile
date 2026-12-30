@@ -1,7 +1,10 @@
-# 系统工具由 Homebrew 管理；语言运行时（node/python/java/bun/deno/uv 等）
-# 由 ~/.config/mise/config.toml 管理，不在此声明。
+# 系统工具与通用 CLI 由 Homebrew 管理；非 Python 运行时与开发工具链
+# （node/java/uv、shellcheck/shfmt/hadolint/dprint/rumdl、prettier/eslint/LSP 等）
+# 由 ~/.config/mise/config.toml 管理；Python 解释器与 ruff/yamllint/fonttools 等
+# Python 工具由 uv 管理（uv python install --default 3.13 / uv tool install）。
 
 # ── 终端与文件浏览 ──
+brew "bash"
 brew "bat"
 brew "eza"
 brew "fd"
@@ -33,7 +36,6 @@ brew "carapace"
 # ── 运行时与开发环境 ──
 brew "mise"
 brew "neovim"
-brew "direnv"
 brew "tlrc"
 
 # ── 数据处理 ──
@@ -62,4 +64,8 @@ brew "gnu-tar"
 brew "mole"
 brew "duti"
 brew "fastfetch"
-brew "shfmt"
+
+# ── macOS 系统增强（第三方 tap，需先 brew trust syscl/tap）──
+# NoLive：隐藏 macOS 27.3+ Protection Override 的 Live Activities 与回退菜单栏图标。
+# 安装后须执行 nolive install 与 nolive grant（仅授予 Control Center 偏好项受限访问，无需完全磁盘访问）。
+cask "syscl/tap/nolive"

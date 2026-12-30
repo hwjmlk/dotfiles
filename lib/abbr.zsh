@@ -70,13 +70,16 @@ _zsh_abbr ....='cd ../../..'
 _zsh_abbr .....='cd ../../../..'
 
 # ── 编辑器 ──
+# 配置路径统一用 $ZSH_CONF_DIR 解析（不受外部终端集成临时改写 ZDOTDIR 影响）。
 _zsh_abbr v=nvim
 _zsh_abbr vi=nvim
 _zsh_abbr vim=nvim
-_zsh_abbr vz='nvim "$ZDOTDIR/.zshrc"'
-_zsh_abbr vfn='nvim "$ZDOTDIR/functions.zsh"'
-_zsh_abbr va='nvim "$ZDOTDIR/lib/abbr.zsh"'
-_zsh_abbr vl='nvim "$ZDOTDIR/local.zsh"'
+_zsh_abbr vz='nvim "$ZSH_CONF_DIR/.zshrc"'
+_zsh_abbr vfn='nvim "$ZSH_CONF_DIR/functions.zsh"'
+_zsh_abbr va='nvim "$ZSH_CONF_DIR/lib/abbr.zsh"'
+_zsh_abbr vl='nvim "$ZSH_CONF_DIR/local.zsh"'
+# 全局 mise 配置（软链到仓库 mise/config.toml）
+_zsh_abbr vm='nvim "$ZSH_CONF_DIR/mise/config.toml"'
 
 # ── Claude Code ──
 # 固定缩写，直接展开为既定命令。
@@ -186,7 +189,7 @@ _zsh_abbr jver='java -version'
 
 # ── 诊断与维护 ──
 _zsh_abbr zshdiag='zinit report; zinit zstatus'
-_zsh_abbr dotfiles='git -C "$ZDOTDIR"'
+_zsh_abbr dotfiles='git -C "$ZSH_CONF_DIR"'
 _zsh_abbr tlrc='tldr'
 _zsh_abbr sysinfo='fastfetch'
 _zsh_abbr cpuinfo='sysctl -n machdep.cpu.brand_string'

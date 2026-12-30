@@ -96,9 +96,9 @@ check_eq '外部 ZDOTDIR 干扰下 ZSH_CONF_DIR 与 STARSHIP_CONFIG 仍解析到
   "$foreign_zd" "$ZDOTDIR|$ZDOTDIR|Y"
 
 # ── 仓库文件与语法 ──
-files=(.zshenv .zshrc starship.toml functions.zsh gitignore.template mise/config.toml
-  lib/init-cache.zsh lib/core.zsh lib/completion.zsh lib/plugins.zsh lib/abbr.zsh
-  lib/env-hooks.zsh lib/tools.zsh lib/ysu-abbr.zsh)
+files=(.zshenv .zshrc starship.toml functions.zsh gitignore.template mise/config.toml)
+# lib 模块用 glob 自动发现，新增模块无需手工改这份清单
+for lib_file in "$ZDOTDIR"/lib/*.zsh(N); do files+=("lib/${lib_file:t}"); done
 missing=()
 for f in $files; do [[ -r "$ZDOTDIR/$f" ]] || missing+=("$f"); done
 if (( $#missing )); then bad "缺少文件：${(j:, :)missing}"; else ok "关键文件齐全（${#files} 个）"; fi
@@ -157,11 +157,12 @@ chmod 644 "$tstate/zsh/abbr-empty-user" 2>/dev/null || true
 typeset -A R=()
 big_probe='
 m=(${(M)chpwd_functions:#_mise_hook_chpwd}); print -r -- "mise_h=${#m}"
-d=(${(M)precmd_functions:#_direnv_hook}); print -r -- "direnv_h=${#d}"
 z=(${(M)chpwd_functions:#__zoxide_hook}); print -r -- "zoxide_h=${#z}"
 t=(${(M)precmd_functions:#_zsh_set_title}); print -r -- "title_h=${#t}"
 print -r -- "star_shell=${STARSHIP_SHELL:-NONE}"
 print -r -- "star_prompt=${+functions[prompt_starship_precmd]}"
+print -r -- "conf_fn=${+functions[conf]}"
+if (( $+functions[_zsh_widget_edit_file] && $+functions[_zsh_widget_lazygit] && ! $+functions[edit_file_widget] )); then print -r -- "w_pref=1"; else print -r -- "w_pref=0"; fi
 print -r -- "alt1=$(bindkey "^[1" 2>/dev/null)"
 print -r -- "ctrla=$(bindkey "^A" 2>/dev/null)"
 print -r -- "java_home=${JAVA_HOME:-NONE}"
@@ -178,7 +179,7 @@ elif (( ${#path} != ${#u_path} )); then print -r -- "path_bad=DUP"
 else print -r -- "path_bad="; fi
 print -r -- "secret=${TAVILY_API_KEY:+SET}"
 
-abbr_required=(cc gs ghr rgf yaml wg grmx grbi gup ls cat vfn ghpr jqj gr dco fdh xpatch dcl dcup)
+abbr_required=(cc gs ghr rgf yaml wg grmx grbi gup ls cat vfn vm ghpr jqj gr dco fdh xpatch dcl dcup)
 amiss=()
 for n in $abbr_required; do [[ -n ${_ZSH_ABBR_MAP[$n]:-} ]] || amiss+=("$n"); done
 print -r -- "abbr_miss=${amiss:-NONE}"
@@ -242,7 +243,6 @@ while IFS='=' read -r k v; do [[ -n "$k" ]] && R[$k]="$v"; done <<< "$(clean_zsh
 
 state_bad=0
 [[ "${R[mise_h]:-0}" == 1 ]] || { bad "mise chpwd hook 数量异常（${R[mise_h]:-无}）"; state_bad=1; }
-[[ "${R[direnv_h]:-0}" -ge 1 ]] || { bad "direnv precmd hook 未注册（${R[direnv_h]:-无}）"; state_bad=1; }
 [[ "${R[zoxide_h]:-0}" == 1 ]] || { bad "zoxide 初始化次数异常（${R[zoxide_h]:-无}）"; state_bad=1; }
 if [[ "${R[star_shell]:-}" != zsh || "${R[star_prompt]:-}" != 1 ]]; then
   bad "starship 未接管提示符（shell=${R[star_shell]:-} prompt=${R[star_prompt]:-}）"; state_bad=1
@@ -252,8 +252,10 @@ fi
 [[ "${R[ctrla]:-}" == *beginning-of-line* ]] || { bad "Ctrl+A 未绑定 beginning-of-line → ${R[ctrla]:-空}"; state_bad=1; }
 [[ "${R[java_home]:-}" == "$HOME/.local/share/mise/installs/java/"* ]] || { bad "zsh -i -c 下 JAVA_HOME 未就绪 → ${R[java_home]:-}"; state_bad=1; }
 [[ "${R[histfile]:-}" == "$tstate/zsh/history" ]] || { bad "测试 HISTFILE 未隔离到沙箱 → ${R[histfile]:-}"; state_bad=1; }
-(( state_bad )) || ok '交互 shell（含 -i -c）：mise/direnv/zoxide hooks 精确计数、JAVA_HOME、提示符钩子与键位全部正确'
+(( state_bad )) || ok '交互 shell（含 -i -c）：mise/zoxide hooks 精确计数、JAVA_HOME、提示符钩子与键位全部正确'
 
+check_eq '常用配置文件入口 conf 已定义' "${R[conf_fn]:-0}" '1'
+check_eq 'widget 函数统一使用 _zsh_widget_ 前缀且不残留旧名' "${R[w_pref]:-0}" '1'
 check_eq 'Alt+N 目录栈跳转与 dirs -v 编号一致（cd -N，兼容 PUSHD_MINUS）' "${R[jump]:-0}" '1'
 if [[ -r "$HOME/.config/zsh-secrets/secrets.zsh" ]]; then
   check_eq '交互 shell 已从外部 secrets.zsh 加载密钥' "${R[secret]:-}" 'SET'
@@ -341,7 +343,7 @@ check_eq '_zsh_path_reset 保序：前置目录仍居首位（local.zsh 优先�
 # ── 函数与行为回归 ──
 source "$ZDOTDIR/functions.zsh"
 fn_missing=()
-for fn in take y ginit gnew gprune-local gacp gfix vf bak extract compress psk pk meminfo diskinfo up bid jsonl; do
+for fn in take y conf ginit gnew gprune-local gacp gfix vf bak extract compress psk pk meminfo diskinfo up bid jsonl; do
   (( $+functions[$fn] )) || fn_missing+=("$fn")
 done
 if (( $#fn_missing )); then bad "缺少函数：${(j:, :)fn_missing}"; else ok 'functions.zsh 关键函数齐全（含 bid/jsonl）'; fi
@@ -372,6 +374,91 @@ fi
 print -r -- x > "$ftmp/a"
 if b=$(bak "$ftmp/a") && [[ -f "$b" && -f "$ftmp/a" ]]; then ok 'bak 创建时间戳备份'; else bad 'bak 备份失败'; fi
 check_eq 'bak 对不存在的文件返回非零' "$(rc_of bak "$ftmp/missing")" '1'
+
+# conf：清单去重、CONF_EXTRA_FILES 追加、敏感路径禁用预览（stub fzf 避免交互）
+confbin="$ftmp/confbin"
+command mkdir -p "$confbin" "$ftmp/zsh-secrets" "$ftmp/extra-sensitive"
+command cat > "$confbin/fzf" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$@" > "$CONF_TEST_ARGS"
+cat > "$CONF_TEST_LIST"
+if [ -n "${CONF_TEST_SELECT:-}" ]; then
+  printf '%s\n' "$CONF_TEST_SELECT"
+else
+  tail -n 1 "$CONF_TEST_LIST"
+fi
+EOF
+command cat > "$confbin/fake-editor" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$1" > "$CONF_TEST_PICKED"
+EOF
+command chmod +x "$confbin/fzf" "$confbin/fake-editor"
+print -r -- 'PLAIN_CONTENT' > "$ftmp/plain.conf"
+print -r -- 'TOPSECRET' > "$ftmp/zsh-secrets/secrets.zsh"
+print -r -- 'EXTRA_SECRET' > "$ftmp/extra-sensitive/a.txt"
+print -r -- 'extra' > "$ftmp/extra.conf"
+
+conf_run() { # select [conf 参数...]
+  local select="$1"; shift
+  (
+    path=("$confbin" $path)
+    EDITOR="$confbin/fake-editor"
+    CONF_TEST_ARGS="$ftmp/conf.args" CONF_TEST_LIST="$ftmp/conf.list" CONF_TEST_PICKED="$ftmp/conf.picked"
+    CONF_TEST_SELECT="$select"
+    export PATH EDITOR CONF_TEST_ARGS CONF_TEST_LIST CONF_TEST_PICKED CONF_TEST_SELECT
+    conf "$@"
+  ) 2>&1
+}
+
+conf_ok=1
+zd_real="${ZDOTDIR:A}"
+extra_real="${ftmp:A}/extra.conf"
+CONF_EXTRA_FILES=("$ftmp/extra.conf" "$zd_real/functions.zsh")
+CONF_NO_PREVIEW=("*/extra-sensitive/*")
+conf_run "$extra_real" zsh >/dev/null
+picked=$(command cat "$ftmp/conf.picked" 2>/dev/null)
+list="$ftmp/conf.list"
+[[ "$picked" == "$extra_real" ]] || { bad "conf 未打开选中文件 → ${picked:-空}"; conf_ok=0; }
+[[ "$(command grep -cxF -- "$extra_real" "$list")" == 1 ]] || { bad 'conf 未包含或重复包含 CONF_EXTRA_FILES'; conf_ok=0; }
+[[ "$(command grep -cxF -- "$zd_real/functions.zsh" "$list")" == 1 ]] || { bad 'conf 候选清单未按真实路径去重'; conf_ok=0; }
+query_seen=$(command awk 'prev { print; exit } $0 == "--query" { prev = 1 }' "$ftmp/conf.args")
+preview_cmd=$(command awk 'prev { print; exit } $0 == "--preview" { prev = 1 }' "$ftmp/conf.args")
+[[ "$query_seen" == zsh && -n "$preview_cmd" ]] || { bad 'conf 未把查询传给 fzf 或缺少 --preview'; conf_ok=0; }
+(( conf_ok )) && ok 'conf 文件清单去重并把查询与预览脚本传给 fzf'
+
+conf_preview() { # path → 用 zsh 运行 conf 生成的 preview 脚本（模拟 fzf 把 {} 替换为单引号路径）
+  local quoted="'$1'"
+  /bin/zsh -c "${preview_cmd//\{\}/$quoted}" 2>&1
+}
+sec_out=$(conf_preview "$ftmp/zsh-secrets/secrets.zsh")
+plain_out=$(conf_preview "$ftmp/plain.conf")
+custom_out=$(conf_preview "$ftmp/extra-sensitive/a.txt")
+if [[ "$sec_out" == *禁用预览* && "$sec_out" != *TOPSECRET* && \
+      "$plain_out" == *PLAIN_CONTENT* && \
+      "$custom_out" == *禁用预览* && "$custom_out" != *EXTRA_SECRET* ]]; then
+  ok 'conf 敏感路径禁用预览（含 CONF_NO_PREVIEW 追加）'
+else
+  bad "conf 预览保护异常 → secret=${sec_out:-空} plain=${plain_out:-空} custom=${custom_out:-空}"
+fi
+
+# 含 ) ; 空格与重定向字符的特殊模式：拼进 case 字符串的旧实现会产生语法错误或执行载荷
+rm -f "$ftmp/conf_injected"
+CONF_NO_PREVIEW=("*/x); print -r PWNED >> $ftmp/conf_injected; #" "$HOME/*")
+evil_out=$(conf_preview "$ftmp/plain.conf")
+if [[ "$evil_out" == *PLAIN_CONTENT* && ! -e "$ftmp/conf_injected" ]]; then
+  ok 'conf 特殊字符预览模式按纯参数处理，不拼进 shell 代码'
+else
+  bad "conf 特殊字符模式处理异常 → out=${evil_out:-空} marker=$([[ -e "$ftmp/conf_injected" ]] && echo yes || echo no)"
+fi
+
+unset CONF_EXTRA_FILES CONF_NO_PREVIEW
+conf_run "$zd_real/functions.zsh" >/dev/null
+if [[ "$(command cat "$ftmp/conf.picked" 2>/dev/null)" == "$zd_real/functions.zsh" && \
+      "$(command grep -c '^$' "$ftmp/conf.list")" == 0 ]]; then
+  ok 'conf 未设置 CONF_EXTRA_FILES/CONF_NO_PREVIEW 时正常工作且清单无空条目'
+else
+  bad 'conf 未设置可选变量时异常'
+fi
 
 if (mkdir -p "$ftmp/take" && cd "$ftmp/take" && take d1 d2 d3 >/dev/null 2>&1 &&
   [[ $PWD == "$ftmp/take/d3" && -d "$ftmp/take/d1" && -d "$ftmp/take/d2" && -d "$ftmp/take/d3" ]]); then
@@ -419,11 +506,49 @@ else
   bad ".zshenv 返回值污染 set -e → rc=$zshenv_rc out=$zshenv_out"
 fi
 
-# up 不自动跑测试、跳过 ver pin 插件，并汇总失败步骤
-if [[ "$functions[up]" != *smoke* && "$functions[up]" == *"zinit update --parallel --no-pager Aloxaf/fzf-tab"* && "$functions[up]" == *failed* ]]; then
-  ok 'up 不调用 smoke、跳过 pin 插件并汇总失败步骤'
+# up 不自动跑测试、跳过 ver pin 插件（按 _ZSH_UNPINNED_PLUGINS 数组逐个更新），并汇总失败步骤。
+# 校验 _ZSH_UNPINNED_PLUGINS 与 plugins.zsh 中未 pin 的 zinit light 项完全一致，消除多处手维护漂移。
+typeset -a unpinned_arr missing_unpinned
+unpinned_arr=( "${(@s: :)$(source "$ZDOTDIR/lib/plugins.zsh"; print -r -- "${_ZSH_UNPINNED_PLUGINS[*]}")}" )
+missing_unpinned=()
+for u_p in "${unpinned_arr[@]}"; do
+  command grep -qx -- "zinit light $u_p" "$ZDOTDIR/lib/plugins.zsh" || missing_unpinned+=("$u_p")
+  # 对应加载行上方不得带 ver pin
+  if command awk -v p="$u_p" '$0 == "zinit light " p { print prev; exit } { prev = $0 }' "$ZDOTDIR/lib/plugins.zsh" | command grep -q 'ver'; then
+    missing_unpinned+=("pinned:$u_p")
+  fi
+done
+if (( ${#unpinned_arr[@]} > 0 && ${#missing_unpinned[@]} == 0 )) && [[ "$functions[up]" != *Aloxaf/fzf-tab* ]]; then
+  ok '_ZSH_UNPINNED_PLUGINS 与未 pin 插件加载项一致，up 不硬编码插件名'
 else
-  bad 'up 实现与约定不符'
+  bad "插件数组与 plugins.zsh 未 pin 项不一致 → arr=${(j: :)unpinned_arr} miss=${(j: :)missing_unpinned}"
+fi
+
+# 行为测试：用假 brew/mise/uv/tldr 与记录型 zinit 函数跑真实 up，确认只更新数组内插件且不跑 smoke
+upbin="$ftmp/upbin"
+command mkdir -p "$upbin"
+for fake_tool in brew mise uv tldr; do
+  command cat > "$upbin/$fake_tool" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+done
+command chmod +x "$upbin"/*
+up_out=$( (
+  path=("$upbin" /usr/bin /bin)
+  zinit() { print -r -- "$*" >> "$ftmp/up_zinit_calls"; }
+  _ZSH_UNPINNED_PLUGINS=(demo/alpha demo/beta)
+  command rm -f "$ftmp/up_zinit_calls"
+  up
+  print -r -- "rc=$?"
+) 2>&1)
+up_calls=$(command cat "$ftmp/up_zinit_calls" 2>/dev/null || true)
+if [[ "$up_out" == *"rc=0"* && "$up_calls" == *"update --no-pager demo/alpha"* &&
+      "$up_calls" == *"update --no-pager demo/beta"* &&
+      "$(print -r -- "$up_calls" | command wc -l | tr -d ' ')" == 2 ]]; then
+  ok 'up 行为：按数组调用 zinit 非并行逐个更新且不调用 smoke'
+else
+  bad "up 行为异常 → out=$up_out calls=$up_calls"
 fi
 
 # gprune-local 默认以 main 为基准而非当前 HEAD
@@ -483,24 +608,54 @@ command chmod +x "$mockbin/lsof"
 
 pk_rc() { # port → 打印 pk 退出码（在子 shell 中隔离 PATH 与确认变量）
   local rc=0
-  ( path=("$mockbin" $path); export PATH; PK_YES=1 pk "$1" ) >/dev/null 2>&1 || rc=$?
+  ( path=("$mockbin" $path); export PATH; ZSH_KILL_YES=1 pk "$1" ) >/dev/null 2>&1 || rc=$?
   print -r -- "$rc"
+}
+
+# 非僵尸存活检查与截止轮询（替代固定 sleep 0.3 + kill -0，避免负载高时抖动与僵尸误判）
+test_pid_alive() {
+  local st
+  st=$(command ps -o stat= -p "$1" 2>/dev/null) || return 1
+  [[ -n "$st" && "${${(z)st}[1]}" != Z* ]]
+}
+test_wait_gone() {
+  local -i i
+  for i in {1..40}; do
+    test_pid_alive "$1" || return 0
+    command sleep 0.05
+  done
+  return 1
 }
 
 command sleep 30 & listen_pid=$!
 command sleep 30 & client_pid=$!
 export MOCK_LISTEN_PID=$listen_pid MOCK_CLIENT_PID=$client_pid
 pk_sub_rc=$(pk_rc 18080)
-sleep 0.3
 pk_ok=1
-if kill -0 "$listen_pid" 2>/dev/null; then { bad 'pk 未能结束监听进程'; pk_ok=0; } fi
-if ! kill -0 "$client_pid" 2>/dev/null; then { bad 'pk 误杀了非监听的外部连接客户端进程'; pk_ok=0; } fi
+if ! test_wait_gone "$listen_pid"; then { bad 'pk 未能结束监听进程'; pk_ok=0; } fi
+if ! test_pid_alive "$client_pid"; then { bad 'pk 误杀了非监听的外部连接客户端进程'; pk_ok=0; } fi
 for bad_port in abc 0 99999; do
   pk_bad_rc=$(pk_rc "$bad_port")
   if (( pk_bad_rc != 2 )); then bad "pk 对非法端口 $bad_port 未返回 2（得到 $pk_bad_rc）"; pk_ok=0; fi
 done
-command kill -9 "$listen_pid" "$client_pid" 2>/dev/null || true
-wait "$listen_pid" "$client_pid" 2>/dev/null || true
+
+# 顽固进程（忽略 SIGTERM）不谎报“已结束”：PK_TIMEOUT_MS=300 快速验证非零退出与未结束提示
+/bin/zsh -c 'trap "" TERM; exec /bin/sleep 30' & stubborn_pid=$!
+export MOCK_LISTEN_PID=$stubborn_pid
+stubborn_rc=0
+stubborn_msg=$(PK_TIMEOUT_MS=300 ZSH_KILL_YES=1 zsh -c '
+  source "$1/functions.zsh"
+  path=("$2" $path)
+  pk 18080
+' _ "$ZDOTDIR" "$mockbin" 2>&1) || stubborn_rc=$?
+if (( stubborn_rc != 0 )) && [[ "$stubborn_msg" == *未在* && "$stubborn_msg" != *已结束端口* ]] && test_pid_alive "$stubborn_pid"; then
+  ok 'pk 对忽略信号的进程如实报告未退出并返回非零'
+else
+  bad "pk 顽固进程结果异常 → rc=$stubborn_rc msg=$stubborn_msg"
+fi
+
+command kill -9 "$listen_pid" "$client_pid" "$stubborn_pid" 2>/dev/null || true
+wait "$listen_pid" "$client_pid" "$stubborn_pid" 2>/dev/null || true
 unset MOCK_LISTEN_PID MOCK_CLIENT_PID
 if (( pk_ok && pk_sub_rc == 0 )); then
   ok 'pk 只结束 TCP LISTEN 监听进程，不误伤客户端连接，且拒绝非法端口'
@@ -509,8 +664,8 @@ fi
 # ── 工具链与补全/历史选项 ──
 tools_missing=()
 for cmd in nvim git brew mise zoxide starship fzf bat eza carapace rg fd delta dust \
-  yazi zellij lazygit btop procs xh jaq yq uv direnv shfmt tv gh wget moor ov \
-  difft gradle mvn java tldr; do
+  yazi zellij lazygit btop procs xh jaq yq uv shfmt tv gh wget moor ov \
+  difft gradle mvn java tldr nolive; do
   (( $+commands[$cmd] )) || tools_missing+=("$cmd")
 done
 if (( $#tools_missing )); then bad "工具缺失：${(j:, :)tools_missing}"; else ok '工具链齐全'; fi

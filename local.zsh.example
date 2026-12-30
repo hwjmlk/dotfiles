@@ -9,3 +9,8 @@
 
 # export USE_NEW_PLUGIN=1
 # export DEBUG=1
+
+# 追加到 `conf` 常用配置文件清单的机器专用文件（写展开后的绝对路径，如 "$HOME/..."）：
+# CONF_EXTRA_FILES=("$HOME/notes/todo.md" "$HOME/work/README.md")
+# 追加到 `conf` 禁止预览的 glob 模式（默认已覆盖 zsh-secrets、.ssh、.netrc、.aws/credentials 等）：
+# CONF_NO_PREVIEW=("*/my-secrets/*" "$HOME/work/*.env")
