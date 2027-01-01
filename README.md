@@ -103,8 +103,8 @@ IDE 集成终端、子 shell、脚本全部会丢失这些变量 —— 而 `fpa
 | `gfix` | 修复上次提交并强推；拒绝在 `main`/`master` 上执行 |
 | `gprune-local [基准分支]` | 删除已合并的本地分支，默认以 `main` 为基准（无则退到 `master`/`HEAD`），保留当前分支 |
 | `up` | 依次更新 Homebrew、mise、uv（Python 与工具）、未 pin 的 zinit 视觉插件、tldr（zinit 本体与 `ver` pin 的 zsh-abbr/YSU 不更新）；单步失败不中断，结束时汇总失败步骤并返回非零；不自动运行测试，验证用 `mise run test` |
-| `psk <pattern>` | `pgrep -f` 匹配并发送 SIGTERM，真终端下先确认（`ZSH_KILL_YES=1` 跳过，与 `pk` 共用） |
-| `pk [-9] <端口>` | 只结束监听该端口的 TCP LISTEN 进程（`lsof -sTCP:LISTEN`），默认 SIGTERM，`-9` 用 SIGKILL，TTY 下确认（`ZSH_KILL_YES=1` 跳过）；发送信号后确认进程真正退出才报“已结束”（默认最多等 2000ms，`PK_TIMEOUT_MS` 可调），未退出则提示并返回非零 |
+| `psk <pattern>` | `pgrep -f` 匹配并发送 SIGTERM，TTY 下确认，非交互拒绝（`ZSH_KILL_YES=1` 显式跳过，与 `pk` 共用） |
+| `pk [-9] <端口>` | 只结束监听该端口的 TCP LISTEN 进程（`lsof -sTCP:LISTEN`），默认 SIGTERM，`-9` 用 SIGKILL，TTY 下确认，非交互拒绝（`ZSH_KILL_YES=1` 显式跳过）；发送信号后以存活轮询为准，进程真正退出才报“已结束”（默认最多等 2000ms，`PK_TIMEOUT_MS` 可调），未退出则提示并返回非零 |
 | `extract` / `compress` | 按扩展名解压（tar 各压缩格式统一由 `tar xf` 自动识别，另支持 bz2/gz/zip/7z/rar/Z；不支持 `.zst`）/ 压缩为 tar.gz；`extract` 任一文件失败会返回非零 |
 | `jsonl [文件]` | 优先 `jaq .`（未安装则回退 `python3 -m json.tool`）格式化 JSON 后用 `bat` 高亮（支持文件参数与 stdin；`PIPE_FAIL` 保证管道错误不被掩盖） |
 | `bid <应用名>` | 通过 AppleScript 查询 macOS 应用 Bundle ID |
@@ -204,7 +204,7 @@ smoke 测试（只读交互断言合并进单个 `zsh -i` 探针以控制耗时�
 `ZSH_CONF_DIR` 正确解析、全局 mise 配置软链、**三种 shell 的 PATH/fpath/EDITOR 一致性**（含最小 PATH 保序与空 PATH 兜底）、
 密钥分层（非交互无密钥/交互加载密钥，密钥文件缺失时自动按无密钥预期断言）、
 `zsh -i -c` 下 `JAVA_HOME` 就绪与 mise/zoxide hook 精确计数、`Alt+1` 与 `Ctrl+A` 键位绑定、
-`pk` 安全回归（mock `lsof` 验证只杀 TCP LISTEN 进程、不误杀客户端连接、拒绝非法端口）、
+`pk` 安全回归（mock `lsof` 验证只杀 TCP LISTEN 进程、不误杀客户端连接、拒绝非法端口、非交互未确认拒绝执行）、
 `zsh-abbr` 只读空文件持久化禁用（含启动时强制恢复 444）、`_ZSH_ABBR_MAP` 与 session 字典同步、与系统命令同名的缩写生效、abbr 展开结果、缩写同名与重复展开检查、
 YSU 展开键捕获（`abbr-expand-line` wrapper）、带参数防自指（如 `gs -s`）、手敲提醒、1 字符缩写（`g→git`）降噪与 `YSU_IGNORED_ALIASES` 过滤、
 `_zsh_cached_init` 过滤钩子（去 PATH 快照行、失败不落盘）、`NO_GLOBAL_RCS` 下 `log` 不被内建遮蔽、交互启动无 stderr 输出、

@@ -33,8 +33,8 @@ if zmodload -F zsh/stat b:zstat 2>/dev/null; then
   unset _zsh_dump_file _zsh_dump_st _zsh_dir_st
 fi
 
-autoload -Uz _zinit
 if (( $+functions[zinit] )); then
+  autoload -Uz _zinit
   zicompinit
   zicdreplay
   _comps["zinit"]=_zinit

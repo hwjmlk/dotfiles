@@ -305,7 +305,11 @@ bak() {
 jsonl() {
   emulate -L zsh
   setopt PIPE_FAIL
-  (( $# <= 1 )) || { print -u2 -- '用法：jsonl [文件]'; return 2 }
+  # 无参数且 stdin 是 TTY 时 jaq/json.tool 会挂住等待键入，此时直接报用法退出。
+  if (( $# > 1 )) || { (( $# == 0 )) && [[ -t 0 ]]; }; then
+    print -u2 -- '用法：jsonl [文件]（无参数时从管道读入）'
+    return 2
+  fi
   if (( $+commands[jaq] )); then
     command jaq . "$@" | command bat -l json --paging=never --style=plain
   else
@@ -353,7 +357,9 @@ compress() {
 # ── 进程 ──
 
 # 内部：结束指定 PID 列表；首参为信号（-TERM / -KILL），其余为 PID。
-# TTY 下交互确认，统一环境变量 ZSH_KILL_YES=1 跳过确认（psk / pk 共用）。
+# TTY 下交互确认；非交互拒绝（与 ginit/gacp 同策略），环境变量 ZSH_KILL_YES=1 显式跳过（psk / pk 共用）。
+# 返回 1 仅表示未确认取消；kill 本身不透传退出码——个别 PID 在列出后恰好退出属正常竞态，
+# 真实结束与否由 pk 的存活轮询给出权威判定。
 _zsh_kill_pids() {
   emulate -L zsh
   local sig="$1"
@@ -361,9 +367,13 @@ _zsh_kill_pids() {
   local -a pids=("$@")
   command ps -p "${(j:,:)pids}" -o pid=,command= 2>/dev/null
   if [[ -z "${ZSH_KILL_YES:-}" ]]; then
-    _zsh_confirm '确认结束以上进程？[y/N] ' || { print -r -- '已取消'; return 1; }
+    _zsh_confirm '确认结束以上进程？[y/N] ' fail || {
+      print -u2 -- '未确认（非交互环境需显式设置 ZSH_KILL_YES=1），已取消'
+      return 1
+    }
   fi
-  command kill "$sig" -- "${pids[@]}"
+  command kill "$sig" -- "${pids[@]}" 2>/dev/null
+  return 0
 }
 
 # 筛选仍在运行的 PID 写入 $reply：ps STAT 以 Z 开头表示已终止待回收的僵尸进程，不算存活。
@@ -381,7 +391,7 @@ _zsh_running_pids() {
   done
 }
 
-# 按模式结束进程；TTY 下确认，ZSH_KILL_YES=1 跳过。
+# 按模式结束进程；TTY 下确认，非交互拒绝（ZSH_KILL_YES=1 显式跳过）。
 psk() {
   emulate -L zsh
   local pattern="${1:-}"
@@ -398,7 +408,8 @@ psk() {
   _zsh_kill_pids -TERM "${pids[@]}"
 }
 
-# 结束监听指定 TCP 端口的进程（默认 SIGTERM 优雅退出，传 -9 用 SIGKILL；ZSH_KILL_YES=1 跳过确认）。
+# 结束监听指定 TCP 端口的进程（默认 SIGTERM 优雅退出，传 -9 用 SIGKILL）。
+# TTY 下确认，非交互拒绝（ZSH_KILL_YES=1 显式跳过）。
 # 严格限定 -sTCP:LISTEN：绝不误杀本机主动外连到该端口的客户端进程。
 # 发送信号后轮询确认进程真正退出（默认最多等 2000ms，可用 PK_TIMEOUT_MS 调整）再报“已结束”。
 pk() {
@@ -417,7 +428,8 @@ pk() {
   local -a pids=( ${=filtered} )
   (( $#pids )) || { print -u2 -- "端口 $port 无 TCP 监听进程"; return 1 }
   print -r -- "端口 $port 监听进程：${(j:,:)pids}"
-  _zsh_kill_pids "$sig" "${pids[@]}" || return $?
+  # 返回 1 只可能是未确认取消；kill 的竞态失败不早退，交给存活轮询判定真实结果。
+  _zsh_kill_pids "$sig" "${pids[@]}" || return 1
 
   integer timeout_ms="${PK_TIMEOUT_MS:-2000}" waited_ms=0
   local -a remaining=("${pids[@]}")

@@ -639,6 +639,16 @@ for bad_port in abc 0 99999; do
   if (( pk_bad_rc != 2 )); then bad "pk 对非法端口 $bad_port 未返回 2（得到 $pk_bad_rc）"; pk_ok=0; fi
 done
 
+# 非交互未确认必须拒绝（与 ginit/gacp 同策略）：不设 ZSH_KILL_YES 时 rc=1 且不发送信号。
+# stdin/stdout 均重定向，确保 _zsh_confirm 走 fail 分支，避免在真终端下阻塞等待输入。
+pk_refuse_rc=0
+( path=("$mockbin" $path); export PATH; pk 18080 ) </dev/null >/dev/null 2>&1 || pk_refuse_rc=$?
+if (( pk_refuse_rc == 1 )); then
+  ok 'pk 非交互未确认拒绝执行'
+else
+  bad "pk 非交互未确认未拒绝 → rc=$pk_refuse_rc"; pk_ok=0
+fi
+
 # 顽固进程（忽略 SIGTERM）不谎报“已结束”：PK_TIMEOUT_MS=300 快速验证非零退出与未结束提示
 /bin/zsh -c 'trap "" TERM; exec /bin/sleep 30' & stubborn_pid=$!
 export MOCK_LISTEN_PID=$stubborn_pid

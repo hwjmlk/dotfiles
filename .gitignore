@@ -12,3 +12,4 @@ local.zsh
 __pycache__/
 *.py[cod]
 .ruff_cache/
+.rumdl_cache/

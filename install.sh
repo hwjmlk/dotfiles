@@ -81,7 +81,8 @@ prefetch_runtime() {
 
 _zsh_prefetch_done() {
   add-zsh-hook -d precmd _zsh_prefetch_done 2>/dev/null
-  print -r -- done >| "$ZSH_PREFETCH_SENTINEL"
+  # 非 PTY 回退分支不设置 sentinel：此时无文件可写，跳过写入直接退出即可。
+  [[ -n ${ZSH_PREFETCH_SENTINEL:-} ]] && print -r -- done >| "$ZSH_PREFETCH_SENTINEL"
   exit 0
 }
 autoload -Uz add-zsh-hook
