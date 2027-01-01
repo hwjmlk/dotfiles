@@ -29,7 +29,6 @@ checkstyle = "latest"
 
 # Python 入口：uv 管解释器、工具与项目（见 uv python list、uv tool list）
 uv = "latest"
-lychee = "latest"
 
 [settings]
 minimum_release_age = "7d"
