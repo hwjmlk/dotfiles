@@ -1,7 +1,7 @@
 # ~/.config/zsh/lib/completion.zsh —— 补全、carapace 与 fzf-tab 配置。
 
 # ── 基础设置 ──
-[[ -d "${XDG_CACHE_HOME:-$HOME/.cache}/zsh" ]] || command mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+_zsh_ensure_private_dir "${XDG_CACHE_HOME:-$HOME/.cache}/zsh" 2>/dev/null || true
 zstyle ':completion:*' cache-path "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/.zcompcache"
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}' 'r:|[._-]=* r:|=*'
 zstyle ':fzf-tab:*' fzf-flags --height=60% --border

@@ -1,8 +1,11 @@
 # 只声明仓库门禁工具；运行时版本统一由全局 ~/.config/mise/config.toml 管理。
 [tools]
-"aqua:ewhauser/shuck" = "latest"
+"aqua:ewhauser/shuck" = "0.2.12"
+# 仓库门禁工具：Markdown 规则见 .rumdl.toml（CI 也经 mise install 安装它）
+rumdl = "0.4.5"
 
 [tasks]
-lint = "shuck check"
+lint = "shuck check && rumdl check"
 test = "ZDOTDIR=$PWD zsh test/smoke.zsh"
-deps_update = "mise upgrade && mise prune && uv python upgrade && uv tool upgrade --all"
+test_unit = "ZDOTDIR=$PWD zsh test/unit.zsh"
+update = "zsh -c 'source functions.zsh; up'"

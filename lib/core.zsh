@@ -2,10 +2,10 @@
 
 # ── 历史 ──
 : "${XDG_STATE_HOME:=$HOME/.local/state}"
-[[ -d "$XDG_STATE_HOME/zsh" ]] || command mkdir -p "$XDG_STATE_HOME/zsh"
+_zsh_ensure_private_dir "$XDG_STATE_HOME/zsh" 2>/dev/null || true
 HISTFILE="$XDG_STATE_HOME/zsh/history"
 HISTSIZE=100000
-SAVEHIST=100000
+SAVEHIST=$HISTSIZE
 setopt APPEND_HISTORY EXTENDED_HISTORY HIST_FCNTL_LOCK
 # SAVE_NO_DUPS：写盘时去重，保留历史文件中已有条目。
 setopt HIST_SAVE_NO_DUPS HIST_IGNORE_SPACE HIST_REDUCE_BLANKS
@@ -14,7 +14,7 @@ unsetopt CORRECT CORRECT_ALL
 
 # ── 选项 ──
 setopt AUTO_CD AUTO_PUSHD PUSHD_IGNORE_DUPS PUSHD_SILENT PUSHD_MINUS
-setopt EXTENDED_GLOB MULTIOS
+setopt EXTENDED_GLOB
 unsetopt BEEP FLOW_CONTROL
 
 # NO_GLOBAL_RCS 跳过 /etc/zshrc：补回 disable log（否则遮蔽 /usr/bin/log）与 COMBINING_CHARS。
@@ -35,6 +35,7 @@ for _zsh_i in {1..9}; do
 done
 unset _zsh_i
 
+autoload -Uz add-zsh-hook
 autoload -Uz edit-command-line
 zle -N edit-command-line
 bindkey -M main '^X^E' edit-command-line

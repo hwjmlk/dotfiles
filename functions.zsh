@@ -3,18 +3,24 @@
 
 # ── 内部 helper ──
 
-# TTY 交互确认：返回 0 表示确认；非 TTY 默认返回 0，第二参传 fail 时返回 1。
+# TTY 交互确认：返回 0 表示确认；非 TTY 一律返回 1（fail-closed）。
 _zsh_confirm() {
   emulate -L zsh
-  local prompt="$1" non_tty="${2:-}" ans
-  if [[ ! -t 0 || ! -t 1 ]]; then
-    [[ "$non_tty" == fail ]] && return 1
-    return 0
-  fi
+  local prompt="$1" ans
+  [[ -t 0 && -t 1 ]] || return 1
   print -rn -- "$prompt" >/dev/tty 2>/dev/null || return 1
   read -r ans </dev/tty || return 1
   ans=${ans//$'\r'/}
   [[ "$ans" == [yY] || "$ans" == [yY][eE][sS] ]]
+}
+
+# 执行危险命令前的通用确认：非 TTY 一律拒绝，确认后原样执行命令。
+_zsh_run_confirmed() {
+  emulate -L zsh
+  local prompt="$1"
+  shift
+  _zsh_confirm "$prompt" || return 1
+  command "$@"
 }
 
 # 清洗 PID 列表（每行一个）：剔除空行、当前 shell 与父进程，输出空格分隔。
@@ -99,6 +105,7 @@ _conf_no_preview_patterns() {
   local -a patterns=(
     '*/zsh-secrets/*'
     '*/.ssh/*'
+    '*/.gnupg/*'
     '*/.netrc'
     '*/.git-credentials'
     '*/.aws/credentials'
@@ -107,6 +114,11 @@ _conf_no_preview_patterns() {
     '*/.docker/config.json'
     '*/.npmrc'
     '*/.pypirc'
+    '*/.env'
+    '*/.env.*'
+    '*/credentials/*'
+    '*/secrets/*'
+    '*/secrets.*'
     "${CONF_NO_PREVIEW[@]}"
   )
   reply=()
@@ -115,51 +127,67 @@ _conf_no_preview_patterns() {
   done
 }
 
+# 构造 conf 的 fzf 占位符命令到 $REPLY：zsh -c <守卫脚本> _ <mode> {} <转义后的禁预览模式...>。
+# 守卫脚本把模式作为位置参数逐个匹配：命中敏感路径即禁用操作（preview 模式打印提示后退出），
+# 否则按 mode 执行 bat 预览（preview）或系统默认程序打开（open）；{} 由 fzf 替换为当前候选路径。
+_conf_fzf_cmd() {
+  emulate -L zsh
+  local mode="$1"
+  shift
+  local script='
+mode="$1"
+file="$2"
+shift 2
+for pat in "$@"; do
+  if [[ -n "$pat" && "$file" == ${~pat} ]]; then
+    [[ "$mode" == preview ]] && print -r -- "[敏感文件，已禁用预览]"
+    exit 0
+  fi
+done
+if [[ "$mode" == open ]]; then
+  open "$file"
+else
+  bat --color=always --style=plain --paging=never -- "$file"
+fi
+'
+  local p
+  local -a quoted=()
+  for p in "$@"; do
+    quoted+=("${(q)p}")
+  done
+  REPLY="zsh -c ${(q)script} _ $mode {}"
+  (( ${#quoted[@]} )) && REPLY+=" ${(j: :)quoted}"
+}
+
 # 按真实路径去重后交给 fzf 预览并打开，可选传初始查询（多词空格 AND，如 conf zsh lib）。
-# 密钥与常见凭据路径默认禁用预览；任意文件走 vf / Ctrl+X Ctrl+F，目录走 z / Alt+C / y。
+# 密钥与常见凭据路径默认禁用预览与 Ctrl+O 系统打开；任意文件走 vf / Ctrl+X Ctrl+F，目录走 z / Alt+C / y。
 conf() {
   emulate -L zsh
   _conf_candidate_files
   local -a picked=("${reply[@]}")
   (( ${#picked[@]} )) || { print -u2 -- 'conf：清单中没有可用文件'; return 1 }
 
-  # 预览脚本把禁预览模式作为位置参数逐个匹配，模式经 ${(q)} 转义后只作参数传入，不拼进 shell 代码。
   _conf_no_preview_patterns
-  local preview_script p
-  preview_script='
-file="$1"
-shift
-for pat in "$@"; do
-  if [[ -n "$pat" && "$file" == ${~pat} ]]; then
-    print -r -- "[敏感文件，已禁用预览]"
-    exit 0
-  fi
-done
-bat --color=always --style=plain --paging=never -- "$file"
-'
-  local -a quoted_pats=()
-  for p in "${reply[@]}"; do
-    quoted_pats+=("${(q)p}")
-  done
-  local preview_cmd="zsh -c ${(q)preview_script} _ {}"
-  (( ${#quoted_pats[@]} )) && preview_cmd+=" ${(j: :)quoted_pats}"
+  local -a no_preview=("${reply[@]}")
+  _conf_fzf_cmd preview "${no_preview[@]}"
+  local preview_cmd="$REPLY"
+  _conf_fzf_cmd open "${no_preview[@]}"
+  local open_cmd="$REPLY"
 
   local selected
   selected=$(printf '%s\n' "${picked[@]}" | command fzf --height 60% --reverse \
     --query "$*" \
-    --bind 'ctrl-y:execute-silent(print -rn -- {} | pbcopy)+abort' \
-    --bind 'ctrl-o:execute-silent(open {})' \
+    --bind 'ctrl-y:execute-silent(pbcopy < {})+abort' \
+    --bind "ctrl-o:execute-silent(${open_cmd})" \
     --preview "$preview_cmd") || return
   [[ -n "$selected" ]] && "${EDITOR:-nvim}" "$selected"
 }
 
 # ── Git ──
 
-# 初始化新仓库：缺失 .gitignore 时从模板生成，并创建初始提交。
-ginit() {
+# ginit 步骤 1：校验当前目录可作为新仓库根（不在子目录、尚无提交）；非仓库则初始化。
+_ginit_prepare_repo() {
   emulate -L zsh
-  (( $# == 0 )) || { print -u2 -- '用法：ginit'; return 2 }
-
   local top
   if command git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     top=$(command git rev-parse --show-toplevel) || return
@@ -174,42 +202,57 @@ ginit() {
   else
     command git init || return
   fi
+}
 
-  if [[ ! -e .gitignore && ! -L .gitignore ]]; then
-    local template="${ZSH_CONF_DIR:-${ZDOTDIR:-$HOME/.config/zsh}}/gitignore.template"
-    [[ -f "$template" ]] || { print -u2 -- "缺少模板：$template"; return 1 }
-    command cp -- "$template" .gitignore || return
-    print -r -- '已创建 .gitignore'
-  fi
-  command git add -A || return
+# ginit 步骤 2：缺失 .gitignore 时从模板生成。
+_ginit_ensure_gitignore() {
+  emulate -L zsh
+  [[ ! -e .gitignore && ! -L .gitignore ]] || return 0
+  local template="${ZSH_CONF_DIR:-${ZDOTDIR:-$HOME/.config/zsh}}/gitignore.template"
+  [[ -f "$template" ]] || { print -u2 -- "缺少模板：$template"; return 1 }
+  command cp -- "$template" .gitignore || return
+  print -r -- '已创建 .gitignore'
+}
 
-  # 大量文件或超大文件（>50MB）兜底确认，避免一键把大产物/密钥打包进初始提交。
+# 暂存区安全护栏：超过 200 文件或含 >50MB 大文件时要求确认；非交互拒绝。
+# $1 为操作描述（如「自动提交」「提交并推送」「修正并强推」），供所有 Git 提交入口复用。
+_git_confirm_staged_safety() {
+  emulate -L zsh
+  local action="$1"
   # 用 -z 按 NUL 切分，兼容含空格/换行的文件名（按行切分会把单个路径拆碎，导致大小检查失效）。
   local -a staged fst
   staged=( ${(0)"$(command git diff --cached --name-only -z)"} )
   staged=( ${staged:#} )
-  local max_auto_files=200 max_auto_bytes=$(( 50 * 1024 * 1024 ))
+  local max_files=200 max_bytes=$(( 50 * 1024 * 1024 ))
   local big_found=0 f
   if zmodload -F zsh/stat b:zstat 2>/dev/null; then
     for f in "${staged[@]}"; do
       [[ -f "$f" ]] || continue
-      zstat -A fst +size -- "$f" 2>/dev/null && (( fst[1] > max_auto_bytes )) && { big_found=1; break }
+      zstat -A fst +size -- "$f" 2>/dev/null && (( fst[1] > max_bytes )) && { big_found=1; break }
     done
   fi
-  if (( ${#staged} > max_auto_files || big_found )); then
-    # 注意用字符串而非 ${big_found:+...}：0 是非空字符串，:+ 会恒展开导致误报。
-    local big_note=''
-    (( big_found )) && big_note='（含 >50MB 大文件）'
-    if [[ -t 0 && -t 1 ]]; then
-      _zsh_confirm "已暂存 ${#staged} 个文件${big_note}，确认提交初始 commit？[y/N] " || {
-        print -r -- '已取消提交（文件保留在暂存区）'
-        return 1
-      }
-    else
-      print -u2 -- "已暂存 ${#staged} 个文件${big_note}，非交互环境拒绝自动提交（文件保留在暂存区）"
-      return 1
-    fi
+  (( ${#staged} > max_files || big_found )) || return 0
+  # 注意用字符串而非 ${big_found:+...}：0 是非空字符串，:+ 会恒展开导致误报。
+  local big_note=''
+  (( big_found )) && big_note='（含 >50MB 大文件）'
+  if [[ ! -t 0 || ! -t 1 ]]; then
+    print -u2 -- "已暂存 ${#staged} 个文件${big_note}，非交互环境拒绝${action}（文件保留在暂存区）"
+    return 1
   fi
+  _zsh_confirm "已暂存 ${#staged} 个文件${big_note}，确认${action}？[y/N] " || {
+    print -r -- "已取消${action}（文件保留在暂存区）"
+    return 1
+  }
+}
+
+# 初始化新仓库：校验/初始化 → 补齐 .gitignore → 暂存 → 兜底确认 → 初始提交。
+ginit() {
+  emulate -L zsh
+  (( $# == 0 )) || { print -u2 -- '用法：ginit'; return 2 }
+  _ginit_prepare_repo || return
+  _ginit_ensure_gitignore || return
+  command git add -A || return
+  _git_confirm_staged_safety '自动提交' || return
   command git commit -m '初始提交'
 }
 
@@ -252,8 +295,9 @@ gacp() {
   local msg="${1:-更新}"
   command git add -A || return
   command git diff --cached --stat
+  _git_confirm_staged_safety '提交并推送' || return
   if (( $# == 0 )); then
-    _zsh_confirm "未提供提交信息，将使用“${msg}”提交并推送，继续？[y/N] " fail || {
+    _zsh_confirm "未提供提交信息，将使用“${msg}”提交并推送，继续？[y/N] " || {
       print -r -- '已取消提交（改动保留在暂存区）'
       return 1
     }
@@ -271,7 +315,52 @@ gfix() {
     print -u2 -- "拒绝在 $branch 上 amend 并强推；请切换分支或手动处理"
     return 1
   fi
-  command git add -A && command git commit --amend --no-edit && command git push --force-with-lease
+  command git add -A || return
+  command git diff --cached --stat
+  _git_confirm_staged_safety '修正并强推' || return
+  command git commit --amend --no-edit && command git push --force-with-lease
+}
+
+# ── 危险 Git 操作：保留短命令，但一律交互确认；非交互拒绝 ──
+
+gclean() {
+  emulate -L zsh
+  _zsh_run_confirmed '确认执行 git clean -fd（删除未跟踪文件/目录）？[y/N] ' git clean -fd
+}
+
+grh() {
+  emulate -L zsh
+  _zsh_run_confirmed '确认执行 git reset --hard（丢弃暂存与未提交改动）？[y/N] ' git reset --hard
+}
+
+gbrD() {
+  emulate -L zsh
+  _zsh_run_confirmed '确认强制删除本地分支？[y/N] ' git branch --delete --force "$@"
+}
+
+gpsf() {
+  emulate -L zsh
+  _zsh_run_confirmed '确认使用 force-with-lease 强推当前分支？[y/N] ' git push --force-with-lease "$@"
+}
+
+gca() {
+  emulate -L zsh
+  _zsh_run_confirmed '确认修正上次提交（不编辑信息）？[y/N] ' git commit -v --amend --no-edit
+}
+
+gcam() {
+  emulate -L zsh
+  _zsh_run_confirmed '确认暂存全部并修正上次提交（不编辑信息）？[y/N] ' git commit --all --amend --no-edit
+}
+
+gplr() {
+  emulate -L zsh
+  _zsh_run_confirmed '确认执行 git pull --rebase --autostash（改写本地历史）？[y/N] ' git pull --rebase --autostash "$@"
+}
+
+dprune() {
+  emulate -L zsh
+  _zsh_run_confirmed '确认执行 docker system prune -af --volumes（删除容器/镜像/卷/网络）？[y/N] ' docker system prune -af --volumes
 }
 
 # ── 文件 ──
@@ -318,12 +407,13 @@ jsonl() {
 }
 
 # 按扩展名解压；任一文件失败/不支持都会记入 rc 并在结束时返回非零。
+# 安全提示：仅解压可信归档；tar/unzip 等不会阻止归档内的路径穿越。
 # tar 各格式统一用 `tar xf` 由 bsdtar/libarchive 自动识别压缩算法（无需 z/j/J）。
 # 注：不含 .zst——本机未安装 zstd（Brewfile 未声明），如未来需要 zst 先安装 zstd 再补测试。
 extract() {
   emulate -L zsh
   (( $# )) || { print -u2 -- '用法：extract <文件>...'; return 2 }
-  local f
+  local f arg
   local rc=0
   for f in "$@"; do
     if [[ ! -f $f ]]; then
@@ -331,15 +421,18 @@ extract() {
       rc=1
       continue
     fi
+    # 以 - 开头的文件名加 ./ 前缀，避免被各解压工具当作选项（不依赖各工具对 -- 的支持差异）。
+    arg="$f"
+    [[ $arg == -* ]] && arg="./$arg"
     case $f in
       *.tar.gz | *.tgz | *.tar.bz2 | *.tbz2 | *.tar.xz | *.txz | *.tar)
-        command tar xf "$f" || rc=1 ;;
-      *.bz2)       command bunzip2 "$f" || rc=1 ;;
-      *.rar)       command 7z x "$f" || rc=1 ;;
-      *.gz)        command gunzip "$f" || rc=1 ;;
-      *.zip)       command unzip "$f" || rc=1 ;;
-      *.Z)         command uncompress "$f" || rc=1 ;;
-      *.7z)        command 7z x "$f" || rc=1 ;;
+        command tar xf "$arg" || rc=1 ;;
+      *.bz2)       command bunzip2 "$arg" || rc=1 ;;
+      *.rar)       command 7z x "$arg" || rc=1 ;;
+      *.gz)        command gunzip "$arg" || rc=1 ;;
+      *.zip)       command unzip "$arg" || rc=1 ;;
+      *.Z)         command uncompress "$arg" || rc=1 ;;
+      *.7z)        command 7z x "$arg" || rc=1 ;;
       *)           print -u2 -- "无法识别的格式：$f"; rc=1 ;;
     esac
   done
@@ -367,7 +460,7 @@ _zsh_kill_pids() {
   local -a pids=("$@")
   command ps -p "${(j:,:)pids}" -o pid=,command= 2>/dev/null
   if [[ -z "${ZSH_KILL_YES:-}" ]]; then
-    _zsh_confirm '确认结束以上进程？[y/N] ' fail || {
+    _zsh_confirm '确认结束以上进程？[y/N] ' || {
       print -u2 -- '未确认（非交互环境需显式设置 ZSH_KILL_YES=1），已取消'
       return 1
     }
@@ -377,35 +470,106 @@ _zsh_kill_pids() {
 }
 
 # 筛选仍在运行的 PID 写入 $reply：ps STAT 以 Z 开头表示已终止待回收的僵尸进程，不算存活。
+# ps 本身失败（权限受限/环境异常）且无输出时回退 kill -0，避免空结果被调用方误判为「全部已退出」。
 _zsh_running_pids() {
   emulate -L zsh
   reply=()
   (( $# )) || return 0
   local -a pids=("$@")
-  local line
+  local line out rc=0
   local -a fields
-  for line in "${(@f)$(command ps -p "${(j:,:)pids}" -o pid=,stat= 2>/dev/null)}"; do
+  out=$(command ps -p "${(j:,:)pids}" -o pid=,stat= 2>/dev/null) || rc=$?
+  if [[ -z "$out" && $rc -ne 0 ]]; then
+    local p
+    for p in "${pids[@]}"; do
+      command kill -0 "$p" 2>/dev/null && reply+=("$p")
+    done
+    return 0
+  fi
+  for line in "${(@f)out}"; do
     fields=( ${=line} )
     (( ${#fields[@]} >= 2 )) || continue
     [[ "${fields[2]}" != Z* ]] && reply+=("${fields[1]}")
   done
 }
 
-# 按模式结束进程；TTY 下确认，非交互拒绝（ZSH_KILL_YES=1 显式跳过）。
+# 列出监听指定 TCP 端口的 PID 写入 $reply（严格 -sTCP:LISTEN，并剔除当前 shell 与父进程）。
+_zsh_listen_pids() {
+  emulate -L zsh
+  local raw filtered
+  raw=$(command lsof -nP -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null)
+  filtered=$(_zsh_filter_pids "$raw")
+  reply=( ${=filtered} )
+}
+
+# 按模式查找 PID 写入 $reply（pgrep -f，并剔除当前 shell 与父进程）。
+_zsh_pgrep_pids() {
+  emulate -L zsh
+  local raw filtered
+  raw=$(command pgrep -f -- "$1" 2>/dev/null)
+  filtered=$(_zsh_filter_pids "$raw")
+  reply=( ${=filtered} )
+}
+
+# 轮询等待 PID 全部退出：全部退出返回 0；超时返回 1 并把仍存活的 PID 写入 $reply。
+_zsh_wait_pids_exit() {
+  emulate -L zsh
+  local -i timeout_ms="$1" poll_interval_ms=100 waited_ms=0
+  shift
+  local -a remaining=("$@")
+  while true; do
+    _zsh_running_pids "${remaining[@]}"
+    remaining=("${reply[@]}")
+    (( ${#remaining[@]} )) || { reply=(); return 0 }
+    if (( waited_ms >= timeout_ms )); then
+      reply=("${remaining[@]}")
+      return 1
+    fi
+    command sleep $(( poll_interval_ms / 1000.0 ))
+    (( waited_ms += poll_interval_ms ))
+  done
+}
+
+# 解析进程结束等待超时（毫秒）到 $REPLY：默认 2000，支持 ZSH_KILL_TIMEOUT_MS；pk 兼容 PK_TIMEOUT_MS。
+_zsh_kill_timeout_ms() {
+  local raw="${ZSH_KILL_TIMEOUT_MS:-${PK_TIMEOUT_MS:-2000}}"
+  [[ "$raw" == <-> ]] || { print -u2 -- "无效等待超时：$raw（应为非负整数毫秒）"; return 2 }
+  REPLY="$raw"
+}
+
+# 发送信号并等待退出：全部退出返回 0；未确认或超时返回 1，仍存活 PID 写入 $reply。
+_zsh_signal_and_wait() {
+  emulate -L zsh
+  local sig="$1" timeout_ms="$2"
+  shift 2
+  _zsh_kill_pids "$sig" "$@" || return 1
+  _zsh_wait_pids_exit "$timeout_ms" "$@"
+}
+
+# 按模式结束进程；TTY 下确认，非交互拒绝（ZSH_KILL_YES=1 显式跳过），发送后轮询确认退出。
 psk() {
   emulate -L zsh
   local pattern="${1:-}"
   [[ -n "$pattern" ]] || { print -u2 -- '用法：psk <名称或模式>'; return 2 }
-  local raw filtered
-  raw=$(command pgrep -f -- "$pattern" 2>/dev/null)
-  filtered=$(_zsh_filter_pids "$raw")
-  local -a pids=( ${=filtered} )
+  _zsh_kill_timeout_ms || return
+  local -i timeout_ms=$REPLY
+  _zsh_pgrep_pids "$pattern"
+  local -a pids=("${reply[@]}")
   if (( ! $#pids )); then
     print -u2 -- "没有进程匹配：$pattern"
     return 1
   fi
+  # 发送前二次查询，缩小 PID 复用/进程退出造成的误杀窗口；集合变化则取消。
+  local pids_before="${(j:,:)${(o)pids}}"
+  _zsh_pgrep_pids "$pattern"
+  local pids_after="${(j:,:)${(o)reply}}"
+  [[ "$pids_before" == "$pids_after" ]] || { print -u2 -- '匹配进程已变化，已取消；请重试'; return 1 }
   print -r -- "将要结束：${(j:,:)pids}"
-  _zsh_kill_pids -TERM "${pids[@]}"
+  _zsh_signal_and_wait -TERM "$timeout_ms" "${pids[@]}" || {
+    print -u2 -- "psk：信号已发送但进程未在 ${timeout_ms}ms 内退出（PID: ${(j:,:)reply}）"
+    return 1
+  }
+  print -r -- "已结束匹配进程：${(j:,:)pids}"
 }
 
 # 结束监听指定 TCP 端口的进程（默认 SIGTERM 优雅退出，传 -9 用 SIGKILL）。
@@ -415,6 +579,7 @@ psk() {
 pk() {
   emulate -L zsh
   local sig=-TERM port
+  local -i timeout_ms=2000
   if [[ "${1:-}" == -9 || "${1:-}" == --force ]]; then
     sig=-KILL
     shift
@@ -422,28 +587,23 @@ pk() {
   (( $# == 1 )) || { print -u2 -- '用法：pk [-9] <TCP端口号>'; return 2 }
   port="$1"
   [[ "$port" == <-> && "$port" -ge 1 && "$port" -le 65535 ]] || { print -u2 -- "无效端口：$port"; return 2 }
-  local raw filtered
-  raw=$(command lsof -nP -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null)
-  filtered=$(_zsh_filter_pids "$raw")
-  local -a pids=( ${=filtered} )
+  _zsh_kill_timeout_ms || return
+  local -i timeout_ms=$REPLY
+
+  _zsh_listen_pids "$port"
+  local -a pids=("${reply[@]}")
   (( $#pids )) || { print -u2 -- "端口 $port 无 TCP 监听进程"; return 1 }
+  # 发送前二次查询，缩小 PID 复用/进程退出造成的误杀窗口；集合变化则取消。
+  local pids_before="${(j:,:)${(o)pids}}"
+  _zsh_listen_pids "$port"
+  local pids_after="${(j:,:)${(o)reply}}"
+  [[ "$pids_before" == "$pids_after" ]] || { print -u2 -- "端口 $port 的监听进程已变化，已取消；请重试"; return 1 }
   print -r -- "端口 $port 监听进程：${(j:,:)pids}"
   # 返回 1 只可能是未确认取消；kill 的竞态失败不早退，交给存活轮询判定真实结果。
-  _zsh_kill_pids "$sig" "${pids[@]}" || return 1
-
-  integer timeout_ms="${PK_TIMEOUT_MS:-2000}" waited_ms=0
-  local -a remaining=("${pids[@]}")
-  while true; do
-    _zsh_running_pids "${remaining[@]}"
-    remaining=("${reply[@]}")
-    (( ${#remaining[@]} == 0 )) && break
-    if (( waited_ms >= timeout_ms )); then
-      print -u2 -- "pk：信号已发送但进程未在 ${timeout_ms}ms 内退出（PID: ${(j:,:)remaining}），可加 -9 强制结束"
-      return 1
-    fi
-    command sleep 0.1
-    (( waited_ms += 100 ))
-  done
+  _zsh_signal_and_wait "$sig" "$timeout_ms" "${pids[@]}" || {
+    print -u2 -- "pk：信号已发送但进程未在 ${timeout_ms}ms 内退出（PID: ${(j:,:)reply}），可加 -9 强制结束"
+    return 1
+  }
   print -r -- "已结束端口 $port 上的监听进程"
 }
 
@@ -467,42 +627,47 @@ diskinfo() {
 
 # ── 更新 ──
 
-# 更新 Homebrew、mise、uv、zinit 未锁定插件、tldr；单步失败不中断，结束时汇总失败步骤。
-# 注：1) zinit 本体版本由 install.sh 的 ZINIT_VERSION 锁定，不在这里 self-update；
-#     2) zsh-abbr 与 YSU 由 ver pin 锁定，up 只更新未 pin 的视觉类插件，避免对 pin SHA 执行 git pull；
-#     3) 不自动运行 smoke：更新与验证解耦，验证用 `mise run test` 单独跑。
+# 在 up 的局部作用域内执行一步更新：失败只记录不中断（zsh 动态作用域可见 failed）。
+_zsh_update_step() {
+  local label="$1"
+  shift
+  command "$@" || failed+=("$label")
+}
+
+# 更新 Homebrew、mise、uv、tldr；zinit 与全部插件均已锁定，不在此自动更新。
+# up [--verify]：更新成功后可选运行完整 lint + smoke；单步失败不中断，结束时汇总。
 up() {
   emulate -L zsh
+  if (( $# > 1 )) || { (( $# == 1 )) && [[ "$1" != --verify ]]; }; then
+    print -u2 -- '用法：up [--verify]'
+    return 2
+  fi
+  local verify=0
+  (( $# == 1 )) && verify=1
   local -a failed=()
   if (( $+commands[brew] )); then
-    command brew update || failed+=('brew update')
-    command brew upgrade --greedy-auto-updates || failed+=('brew upgrade')
-    command brew cleanup || failed+=('brew cleanup')
+    _zsh_update_step 'brew update' brew update
+    _zsh_update_step 'brew upgrade' brew upgrade --greedy-auto-updates
+    _zsh_update_step 'brew cleanup' brew cleanup
   fi
   if (( $+commands[mise] )); then
-    command mise upgrade || failed+=('mise upgrade')
-    command mise prune || failed+=('mise prune')
+    _zsh_update_step 'mise upgrade' mise upgrade --bump
+    _zsh_update_step 'mise prune' mise prune
   fi
   if (( $+commands[uv] )); then
-    command uv python upgrade || failed+=('uv python upgrade')
-    command uv tool upgrade --all || failed+=('uv tool upgrade')
-  fi
-  # 注：不要给 zinit update 加并行标志——它表示「并发更新全部对象」，且会把其后的第一个非选项参数
-  # 当作并发数（zinit.zsh: `OPTS[value]=${1:-15}`）；与插件名同传会把插件名当算术表达式求值（division by zero）。
-  # 非并行模式一次只接受单个插件，故逐个更新。
-  if (( $+functions[zinit] )); then
-    local plugin
-    for plugin in "${_ZSH_UNPINNED_PLUGINS[@]}"; do
-      [[ -n "$plugin" ]] || continue
-      zinit update --no-pager "$plugin" || failed+=("zinit $plugin")
-    done
+    _zsh_update_step 'uv python upgrade' uv python upgrade
+    _zsh_update_step 'uv tool upgrade' uv tool upgrade --all
   fi
   if (( $+commands[tldr] )); then
-    command tldr --update || failed+=('tldr update')
+    _zsh_update_step 'tldr update' tldr --update
   fi
   if (( ${#failed} )); then
     print -u2 -r -- "部分更新步骤失败：${(j:, :)failed}"
     return 1
+  fi
+  if (( verify )); then
+    [[ -n ${ZSH_CONF_DIR:-} ]] || { print -u2 -- '缺少 ZSH_CONF_DIR，无法运行验证'; return 1 }
+    (cd "$ZSH_CONF_DIR" && mise run lint && mise run test)
   fi
 }
 

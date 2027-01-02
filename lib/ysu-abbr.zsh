@@ -21,6 +21,7 @@
 }
 
 # 预构建 值→缩写键列表 反向索引：preexec 时对 typed 逐词去尾查表（O(词数)），避免每次遍历全表。
+# 降噪：跳过 1 字符缩写（如 g→git 会在手敲 git 时频繁提醒），只收录 >=2 字符且确实省字符的缩写。
 typeset -gA _ZSH_ABBR_BY_VALUE=()
 () {
   emulate -L zsh
@@ -33,22 +34,22 @@ typeset -gA _ZSH_ABBR_BY_VALUE=()
   done
 }
 
-# 判断是否应该提示更短缩写。数据走预构建反向表：自指判断 O(1)，手敲提醒 O(词数)。
-# 降噪：跳过 1 字符缩写（如 g→git 会在手敲 git 时频繁提醒），只提示 >=2 字符且确实省字符的缩写。
-_ysu_abbr_preexec() {
+# 本次已用缩写展开的命令是否正是用户敲的命令（相同或后接参数）——是则无需自指提醒。
+_ysu_abbr_used_keys_cover() {
   emulate -L zsh
   local typed="$1" k v
-  local -a used_keys=("${_ysu_abbr_keys[@]}")
-  _ysu_abbr_keys=()
+  shift
+  for k in "$@"; do
+    v="${_ZSH_ABBR_MAP[$k]:-}"
+    [[ -n "$v" && ( "$typed" == "$v" || "$typed" == "$v "* ) ]] && return 0
+  done
+  return 1
+}
 
-  if (( ${#used_keys} )); then
-    for k in "${used_keys[@]}"; do
-      v="${_ZSH_ABBR_MAP[$k]:-}"
-      [[ -n "$v" && ( "$typed" == "$v" || "$typed" == "$v "* ) ]] && return
-    done
-  fi
-
-  local probe="$typed" best="" best_value=""
+# 在 typed 的逐词前缀中查找最省字符的缩写，结果写入 $reply：(匹配值 缩写键)；无匹配返回 1。
+_ysu_abbr_find_best() {
+  emulate -L zsh
+  local probe="$1" best="" best_value="" k
   while [[ -n "$probe" ]]; do
     # 值均不含方括号；probe 含 ] 时不可能命中，跳过下标查表以免解析歧义。
     if [[ "$probe" != *']'* && -n ${_ZSH_ABBR_BY_VALUE[$probe]:-} ]]; then
@@ -64,8 +65,21 @@ _ysu_abbr_preexec() {
     [[ "$probe" == *' '* ]] || break
     probe="${probe% *}"
   done
+  [[ -n "$best" ]] || return 1
+  reply=("$best_value" "$best")
+}
 
-  [[ -n "$best" ]] || return
+# preexec：先消费本次展开键（自指则静默），否则查表提示更短缩写。
+_ysu_abbr_preexec() {
+  emulate -L zsh
+  local typed="$1" best_value best
+  local -a used_keys=("${_ysu_abbr_keys[@]}")
+  _ysu_abbr_keys=()
+
+  (( ${#used_keys} )) && _ysu_abbr_used_keys_cover "$typed" "${used_keys[@]}" && return
+  _ysu_abbr_find_best "$typed" || return
+  best_value="${reply[1]}"
+  best="${reply[2]}"
   (( $+functions[ysu_message] )) || return
   ysu_message "abbr" "$best_value" "$best"
   (( $+functions[_check_ysu_hardcore] )) && _check_ysu_hardcore "$best"

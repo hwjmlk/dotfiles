@@ -22,7 +22,7 @@
     ├── init-cache.zsh  _zsh_cached_init（外部工具 init 输出缓存，须最先加载）
     ├── core.zsh        核心选项、历史、目录栈、通用键位与基础 widget
     ├── completion.zsh  补全系统（compinit + dump 新鲜度检查、carapace、fzf-tab）
-    ├── plugins.zsh     zinit 插件（视觉类 Turbo 延迟；zsh-abbr 同步且 YSU 亦用 ver pin 锁定）
+    ├── plugins.zsh     zinit 插件（视觉类 Turbo 延迟；全部插件 ver pin 到已验证 commit）
     ├── abbr.zsh        全部可展开缩写（唯一来源；公开关联数组 _ZSH_ABBR_MAP 供 YSU/smoke 查询）
     ├── env-hooks.zsh   mise activate（经 _ZSH_INIT_CACHE_FILTER 去 PATH 快照缓存，同步加载）
     ├── ysu-abbr.zsh    YSU wrapper（记录展开键防自指，O(1) 查表提醒，跳过 1 字符缩写降噪）
@@ -92,7 +92,7 @@ IDE 集成终端、子 shell、脚本全部会丢失这些变量 —— 而 `fpa
 | `take <目录>...` | 平级创建全部目录（不嵌套）并进入最后一个参数目录 |
 | `y [目录或查询]` | yazi；非目录参数走 zoxide 查询，退出后父 shell `cd` 跟随 yazi 最后所在目录 |
 | `vf` | 用 Television 选文件，用 `$EDITOR`（默认 nvim）打开 |
-| `conf [查询...]` | 常用配置文件清单（fzf + bat 预览；多词空格 AND 过滤，如 `conf zsh lib`；密钥与 `.ssh`/`.netrc` 等敏感路径自动禁用预览；`local.zsh` 可用 `CONF_EXTRA_FILES` 追加文件、`CONF_NO_PREVIEW` 追加禁预览模式） |
+| `conf [查询...]` | 常用配置文件清单（fzf + bat 预览；多词空格 AND 过滤，如 `conf zsh lib`；密钥与 `.ssh`/`.netrc` 等敏感路径自动禁用预览与 `Ctrl+O` 系统打开；`Ctrl+Y` 复制路径；`local.zsh` 可用 `CONF_EXTRA_FILES` 追加文件、`CONF_NO_PREVIEW` 追加禁预览模式） |
 | `vfn` | 直接打开 `functions.zsh`（abbr） |
 | `vz` | 用 nvim 打开 `.zshrc`（abbr） |
 | `vm` | 用 nvim 打开全局 mise 配置（abbr） |
@@ -102,9 +102,9 @@ IDE 集成终端、子 shell、脚本全部会丢失这些变量 —— 而 `fpa
 | `gacp [msg]` | add all + commit + push；未提供提交信息时需交互确认（非交互拒绝），提交前显示暂存统计 |
 | `gfix` | 修复上次提交并强推；拒绝在 `main`/`master` 上执行 |
 | `gprune-local [基准分支]` | 删除已合并的本地分支，默认以 `main` 为基准（无则退到 `master`/`HEAD`），保留当前分支 |
-| `up` | 依次更新 Homebrew、mise、uv（Python 与工具）、未 pin 的 zinit 视觉插件、tldr（zinit 本体与 `ver` pin 的 zsh-abbr/YSU 不更新）；单步失败不中断，结束时汇总失败步骤并返回非零；不自动运行测试，验证用 `mise run test` |
-| `psk <pattern>` | `pgrep -f` 匹配并发送 SIGTERM，TTY 下确认，非交互拒绝（`ZSH_KILL_YES=1` 显式跳过，与 `pk` 共用） |
-| `pk [-9] <端口>` | 只结束监听该端口的 TCP LISTEN 进程（`lsof -sTCP:LISTEN`），默认 SIGTERM，`-9` 用 SIGKILL，TTY 下确认，非交互拒绝（`ZSH_KILL_YES=1` 显式跳过）；发送信号后以存活轮询为准，进程真正退出才报“已结束”（默认最多等 2000ms，`PK_TIMEOUT_MS` 可调），未退出则提示并返回非零 |
+| `up [--verify]` | 依次更新 Homebrew、mise（`--bump` 更新精确版本并写回配置）、uv（Python 与工具）、tldr；zinit 与全部插件均已锁定，不自动更新；单步失败不中断并汇总；`--verify` 在更新成功后跑完整 lint + smoke |
+| `psk <pattern>` | `pgrep -f` 匹配并发送 SIGTERM，TTY 下确认，非交互拒绝（`ZSH_KILL_YES=1` 显式跳过）；发送后轮询确认退出，超时返回非零 |
+| `pk [-9] <端口>` | 只结束监听该端口的 TCP LISTEN 进程（`lsof -sTCP:LISTEN`），默认 SIGTERM，`-9` 用 SIGKILL，TTY 下确认，非交互拒绝（`ZSH_KILL_YES=1` 显式跳过）；发送信号后以存活轮询为准（`ps` 失败时回退 `kill -0`），进程真正退出才报“已结束”（默认最多等 2000ms，`ZSH_KILL_TIMEOUT_MS` 须为非负整数毫秒，`PK_TIMEOUT_MS` 兼容），未退出则提示并返回非零 |
 | `extract` / `compress` | 按扩展名解压（tar 各压缩格式统一由 `tar xf` 自动识别，另支持 bz2/gz/zip/7z/rar/Z；不支持 `.zst`）/ 压缩为 tar.gz；`extract` 任一文件失败会返回非零 |
 | `jsonl [文件]` | 优先 `jaq .`（未安装则回退 `python3 -m json.tool`）格式化 JSON 后用 `bat` 高亮（支持文件参数与 stdin；`PIPE_FAIL` 保证管道错误不被掩盖） |
 | `bid <应用名>` | 通过 AppleScript 查询 macOS 应用 Bundle ID |
@@ -146,7 +146,7 @@ carapace 覆盖 1000+ 顶层命令，输出含 `compdef`，须在 `compinit` 之
 
 ```sh
 git clone <repo> ~/.config/zsh
-~/.config/zsh/install.sh            # 完整流程（zinit 版本对齐 + 预热 + shuck + smoke）
+~/.config/zsh/install.sh            # 完整流程（zinit 版本对齐 + 预热 + shuck/rumdl + smoke）
 ~/.config/zsh/install.sh --dry-run  # 只打印动作，不写盘，不要求已装 Homebrew
 ```
 
@@ -154,13 +154,13 @@ git clone <repo> ~/.config/zsh
 创建 `local.zsh`（权限 600）与只读空文件 `$XDG_STATE_HOME/zsh/abbr-empty-user`（权限 444）、
 安装 Brewfile 工具与 mise 工具、用 `uv` 安装默认 Python 3.13 与常驻工具（ruff、basedpyright、yamllint、fonttools）、
 获取并锁定 zinit `v3.17.2`（`ZINIT_VERSION` 变量）、预热插件缓存
-（通过 precmd 末尾 sentinel 精确等待 Turbo 任务派发完成），最后验证 `ZDOTDIR` 交接、跑 `shuck` 与完整 smoke。
+（通过 precmd 末尾 sentinel 精确等待 Turbo 任务派发完成），最后验证 `ZDOTDIR` 交接、跑完整 lint（shuck + rumdl）与 smoke。
 
 > 工具按职责分归：`Brewfile` 声明系统/终端工具（git、eza、bat、carapace、docker 等）与 macOS 系统增强 cask（`syscl/tap/nolive`），
 > `mise/config.toml`（软链到 `~/.config/mise/config.toml`）管理非 Python 运行时与开发工具链
 > （node、java、bun、deno、uv 及 format/lint/LSP 等），其中 `minimum_release_age = "7d"` 提供
 > 7 天供应链冷静期；Python 解释器与 Python 工具（ruff、basedpyright、yamllint、fonttools）
-> 由 `uv` 管理，不走 mise。仓库的 `mise.toml` 只声明门禁工具 `shuck`。
+> 由 `uv` 管理，不走 mise。仓库的 `mise.toml` 只声明门禁工具 `shuck` 与 `rumdl`；所有 mise 工具均锁定精确版本，`up` 通过 `mise upgrade --bump` 统一升级并写回配置。
 >
 > 脚本**不对核心配置做 `zcompile`**：zsh `source` 时只要同名源文件存在就读源文件，
 > `.zwc` 不会生效，因此只对 zinit 自身的脚本做预编译。
@@ -190,30 +190,34 @@ nolive status    # 查看 macOS API / allowlist / LaunchAgent / 各客户端隐�
 **不得调用外部命令**（`.zshenv` 每个进程都读，fork 会拖慢脚本）。
 
 **密钥存放**：API Key 等敏感凭据放在 `~/.config/zsh-secrets/secrets.zsh`（目录权限 `700`、文件权限 `600`，
-内容形如 `export TAVILY_API_KEY='...'`），由 `.zshrc` 末尾仅在**交互 shell** 加载。
+内容形如 `export TAVILY_API_KEY='...'`），由 `.zshrc` 末尾仅在**交互 shell** 加载；
+加载前用 `zstat` 校验权限，group/other 有任何权限位时告警并跳过加载（不会静默泄漏）。
 这样非交互 `zsh` 脚本不携带密钥环境变量，而交互终端内启动的子进程可正常继承。
 
 ## 测试
 
 ```zsh
-mise run lint    # shuck check（唯一 lint；ShellCheck 不支持 Zsh）
-mise run test    # ZDOTDIR=$PWD zsh test/smoke.zsh
+mise run lint        # shuck check + rumdl check（Markdown 规则见 .rumdl.toml；ShellCheck 不支持 Zsh 故未用）
+mise run test_unit   # 纯逻辑/mock 单元测试（CI 可运行，无真实工具链/密钥依赖）
+mise run test        # ZDOTDIR=$PWD zsh test/smoke.zsh（本机完整验收，见下）
+mise run update      # 调用 functions.zsh 的 up（可用 zsh -c 'source functions.zsh; up --verify' 追加验证）
+
+CI（`.github/workflows/ci.yml`，macOS）跑 `mise run lint`、`mise run test_unit` 与 `zsh -n` 语法检查；完整 smoke 依赖本机已装工具链/软链/secrets，只在本机跑。更新依赖统一走 `up` 函数（见上表）。
 ```
 
 smoke 测试（只读交互断言合并进单个 `zsh -i` 探针以控制耗时）覆盖：文件与语法完整性、外部 `ZDOTDIR` 干扰下
 `ZSH_CONF_DIR` 正确解析、全局 mise 配置软链、**三种 shell 的 PATH/fpath/EDITOR 一致性**（含最小 PATH 保序与空 PATH 兜底）、
-密钥分层（非交互无密钥/交互加载密钥，密钥文件缺失时自动按无密钥预期断言）、
+密钥分层（非交互无密钥哨兵、交互加载 secrets.zsh——用 `_ZSH_SECRETS_LOADED` 哨兵变量判断、不硬编码具体密钥名，密钥文件缺失时自动按无密钥预期断言）、
 `zsh -i -c` 下 `JAVA_HOME` 就绪与 mise/zoxide hook 精确计数、`Alt+1` 与 `Ctrl+A` 键位绑定、
-`pk` 安全回归（mock `lsof` 验证只杀 TCP LISTEN 进程、不误杀客户端连接、拒绝非法端口、非交互未确认拒绝执行）、
+`pk` 安全回归（mock `lsof` 验证只杀 TCP LISTEN 进程、不误杀客户端连接、拒绝非法端口、非交互未确认拒绝执行、`ps` 失败时回退 `kill -0` 判定存活）、
 `zsh-abbr` 只读空文件持久化禁用（含启动时强制恢复 444）、`_ZSH_ABBR_MAP` 与 session 字典同步、与系统命令同名的缩写生效、abbr 展开结果、缩写同名与重复展开检查、
 YSU 展开键捕获（`abbr-expand-line` wrapper）、带参数防自指（如 `gs -s`）、手敲提醒、1 字符缩写（`g→git`）降噪与 `YSU_IGNORED_ALIASES` 过滤、
-`_zsh_cached_init` 过滤钩子（去 PATH 快照行、失败不落盘）、`NO_GLOBAL_RCS` 下 `log` 不被内建遮蔽、交互启动无 stderr 输出、
+`_zsh_cached_init` 过滤钩子（去 PATH 快照行、失败不落盘、钩子函数体变化使缓存 key 失效）、`NO_GLOBAL_RCS` 下 `log` 不被内建遮蔽、交互启动无 stderr 输出、
 `_zsh_path_reset` 保序（前置目录不被降级）、`Alt+N` 跳转语义（`cd -N` 与 `dirs -v` 对齐）、
-`abbr-empty-user` 重建即为 444、`conf` 文件清单去重与 `CONF_EXTRA_FILES`/`CONF_NO_PREVIEW` 行为（含敏感路径禁用预览）、`ginit` 大批量文件提示不误报、`extract` 失败返回非零与 `tar.xz` 支持、`jsonl` 文件参数与 stdin 往返、
-`.zshenv` 缺 local.zsh 时的 `set -e` 兼容、`up` 不跑测试且跳过 pin 插件并汇总失败步骤、`gprune-local` 的 main 基准语义，
+`abbr-empty-user` 重建即为 444、`conf` 文件清单去重与 `CONF_EXTRA_FILES`/`CONF_NO_PREVIEW` 行为（含敏感路径禁用预览）、`ginit` 大批量文件提示不误报、`extract` 失败返回非零、`tar.xz` 与以 `-` 开头文件名支持、`jsonl` 文件参数与 stdin 往返、
+`.zshenv` 缺 local.zsh 时的 `set -e` 兼容、`up` 不更新锁定插件且 `--verify` 跑 lint/test、`gprune-local` 的 main 基准语义、
 以及 `meminfo`/`bak`/`take`/`compress`/`extract`/`ginit` 的行为检查。
-测试把 `XDG_STATE_HOME`（HISTFILE）与 `XDG_CACHE_HOME`（dump/init 缓存）隔离到临时目录，并在首尾对比真实
-`~/.local/state/zsh/history` 的 SHA-256，确保**零污染真实历史与缓存**。
+测试把 `XDG_STATE_HOME`（HISTFILE）与 `XDG_CACHE_HOME`（dump/init 缓存）隔离到临时目录，开头还会强制重设被宿主终端注入的 `XDG_*`/`MISE_*`（如桌面客户端把路径指向自身目录），并在首尾对比真实 `~/.local/state/zsh/history` 的大小与前缀哈希（容忍外层终端并发追加、拒绝改写已有内容），确保**零污染真实历史与缓存**。
 工具缺失会判为失败，目录与入口文件异常会给出提示。
 
 ## 缩写速查
@@ -228,7 +232,7 @@ YSU 展开键捕获（`abbr-expand-line` wrapper）、带参数防自指（如 `
 | `fdh` | `fd --hidden --follow --exclude .git` | fd |
 | `get` `post` `put` `xpatch` `delete` | `xh GET` 等方法缩写 | xh |
 | `lg` / `lzd` | `lazygit` / `lazydocker` | 对应工具 |
-| `d` `dco` `dps` `dpsa` `dlog` `dcl` `dcup` `dexec` `dprune` `dimg` | docker 系列 | docker |
+| `d` `dco` `dps` `dpsa` `dlog` `dcl` `dcup` `dexec` `dimg` | docker 系列 | docker |
 | `zj` `zja` `zjr` `zjs` `zjd` | zellij 系列 | zellij |
 | `mi` `mil` `miu` `mii` `mir` `mie` | mise 系列 | mise |
 | `uvs` `uvr` `uva` `uvrm` `uvi` `uvt` `uvtl` `uvtr` | uv 系列 | uv |
@@ -241,11 +245,22 @@ YSU 展开键捕获（`abbr-expand-line` wrapper）、带参数防自指（如 `
 
 ### Git 缩写
 
-`g` `ga` `gaa` `gap` `gc` `gcm` `gca` `gcam` `gco` `gcb` `gs` `gss`
-`gpl` `gplr` `gps` `gpsf` `gpsu` `gl` `glg` `glga` `gd` `gds` `gdt` `gbr` `gbrd` `gbrD`
-`grh` `grs` `grmx` `gsta` `gstaa` `gstl` `gstp` `gstd` `gclean` `gprune` `gfetch` `gup`
+`g` `ga` `gaa` `gap` `gc` `gcm` `gco` `gcb` `gs` `gss`
+`gpl` `gps` `gpsu` `gl` `glg` `glga` `gd` `gds` `gdt` `gbr` `gbrd`
+`grs` `grmx` `grbi` `gsta` `gstaa` `gstl` `gstp` `gstd` `gprune` `gfetch` `gup`
 
 > `gs` 是 `git status --short --branch`；完整版用 `gss`。
+
+### 危险操作（函数，执行前确认）
+
+| 命令 | 行为 |
+|---|---|
+| `gclean` / `grh` | `git clean -fd` / `git reset --hard` |
+| `gbrD` / `gpsf` | 强制删除本地分支 / `git push --force-with-lease` |
+| `gca` / `gcam` / `gplr` | amend 上次提交 / 暂存全部后 amend / rebase + autostash pull |
+| `dprune` | `docker system prune -af --volumes` |
+
+以上函数在非 TTY 环境一律拒绝；需要自动化时请直接调用底层命令并自行确认风险。
 
 ## 键位速查
 
@@ -275,7 +290,7 @@ YSU 展开键捕获（`abbr-expand-line` wrapper）、带参数防自指（如 `
 
 ## 插件一览
 
-全部由 zinit 管理（`lib/plugins.zsh`）。视觉类插件用 `wait'0'` Turbo 延迟加载（首提示符前就绪，
+全部由 zinit 管理（`lib/plugins.zsh`），**全部 `ver` pin 到已验证 commit**。视觉类插件用 `wait'0'` Turbo 延迟加载（首提示符前就绪，
 不占启动耗时）；`zsh-abbr` 保持同步，使缩写对交互式 shell 立即可用。
 
 | 插件 | 加载 | 作用 | 你该怎么用 |
@@ -292,8 +307,8 @@ carapace 在 `lib/completion.zsh` 的 `compinit` 之后经缓存初始化，统�
 starship 的初始化在 `.zshrc` 末尾（`_zsh_cached_init` 缓存）。
 
 升级锁定版本的组件：`zinit` 改 `install.sh` 顶部 `ZINIT_VERSION` 后重跑 `./install.sh`；
-`zsh-abbr` 与 `zsh-you-should-use` 改 `lib/plugins.zsh` 中的 `ver'<commit>'` 后重开 shell 并执行 `mise run test` 验证
-（`up` 只更新 `_ZSH_UNPINNED_PLUGINS` 数组中列出的未 pin 插件——定义在 `lib/plugins.zsh`，当前为 fzf-tab / zsh-autosuggestions / fast-syntax-highlighting，不会更新上述 pin 插件）。
+插件改 `lib/plugins.zsh` 中对应的 `ver'<commit>'` 与 `_ZSH_PLUGIN_PINS` 后重开 shell 并执行 `mise run test` 验证。
+`up` 不更新任何 zinit 插件，避免未经验证的上游改动进入工作环境。
 注意不要在 `~/.local/share/zinit/plugins/` 目录下批量运行 Markdown 格式化工具（如 `rumdl --fix`），会弄脏插件工作区导致 `git pull` 失败。
 
 ## 环境变量来源
@@ -303,9 +318,9 @@ starship 的初始化在 `.zshrc` 末尾（`_zsh_cached_init` 缓存）。
 | `XDG_*` / `ZDOTDIR` | `.zshenv` | `~/.config`、`~/.local/share`、`~/.local/state`、`~/.cache`、`$XDG_CONFIG_HOME/zsh` |
 | `ZSH_CONF_DIR` | `.zshenv` | 由 `.zshenv` 真实路径解析出的仓库目录（`/Users/.../.config/zsh`），内部 `source` 均以此定位，不受临时 `ZDOTDIR` 影响 |
 | `STARSHIP_CONFIG` | `.zshenv` | 指向 `$ZSH_CONF_DIR/starship.toml`；家目录无需额外软链 |
-| `EDITOR` / `VISUAL` / `SUDO_EDITOR` | `.zshenv` | 默认 `nvim`，尊重预设值 |
+| `EDITOR` / `VISUAL` / `SUDO_EDITOR` | `.zshenv` | 尊重预设值；否则按 `nvim → vim → vi` 回退 |
 | `LANG` / `BROWSER` | `.zshenv` | `en_US.UTF-8` / `open` |
-| `LESS` / `PAGER` / `MANPAGER` / `MOOR` / `BAT_PAGER` | `.zshenv` | less 兜底参数；默认分页器 moor 及选项（一屏直出、退出不清屏） |
+| `LESS` / `PAGER` / `MANPAGER` / `MOOR` / `BAT_PAGER` | `.zshenv` | less 兜底参数；分页器按 `moor → less` 回退，moor 选项为一屏直出、退出不清屏 |
 | `PATH` | `.zshenv` | 保序清洗：空 PATH 按 seed 顺序兜底；非空时继承与 `local.zsh` 的条目保持原顺序（过滤非绝对/不存在目录与 polaris），再把缺失的基础/系统目录追加到末尾 → `typeset -gU` 去重；`local.zsh` 需优先的目录用前置写法 |
 | `fpath` | `.zshenv` | 前置 `/opt/homebrew/share/zsh/site-functions`；`typeset -gU` 去重 |
 | `HOMEBREW_NO_*` / `MISE_YES` | `.zshenv` | 关闭自动更新、交互询问、环境提示 |

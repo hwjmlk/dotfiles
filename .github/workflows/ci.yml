@@ -1,0 +1,26 @@
+# CI：只需在 macOS 上跑仓库门禁（shuck + rumdl + 纯逻辑单元测试）。
+# 不跑完整 smoke：它断言真实工具链/软链/secrets，本职是本机验收，CI 上会误报。
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: 安装 mise 与仓库工具（shuck / rumdl）
+        run: |
+          brew install mise
+          mise install
+      - name: 静态门禁（shuck + rumdl）
+        run: mise run lint
+      - name: 行为单元测试（无外部工具/密钥依赖）
+        run: mise run test_unit
+      - name: zsh 语法检查
+        run: |
+          for f in .zshenv .zshrc functions.zsh install.sh test/*.zsh lib/*.zsh; do
+            zsh -n "$f"
+          done

@@ -1,34 +1,34 @@
 [tools]
-# JavaScript / TypeScript 生态
-node = "lts"
-pnpm = "latest"
-bun = "latest"
-deno = "latest"
+# JavaScript / TypeScript 生态（精确版本锁定，mise upgrade --bump 统一升级）
+node = "26.15.1"
+pnpm = "12.31.0"
+bun = "1.5.0"
+deno = "2.9.10"
 
 # Java 生态
-java = "temurin-25"
-maven = "latest"
-eclipse-jdtls = "latest"
-gradle = "latest"
+java = "temurin-25.0.5.1+2.0.LTS"
+maven = "3.10.3"
+eclipse-jdtls = "1.64.0"
+gradle = "9.9.4"
 
 # 通用开发工具链
-shellcheck = "latest"
-hadolint = "latest"
-shfmt = "latest"
-dprint = "latest"
-rumdl = "latest"
-google-java-format = "latest"
-checkstyle = "latest"
+shellcheck = "0.12.0"
+hadolint = "2.20.0"
+shfmt = "3.15.0"
+dprint = "0.67.2"
+rumdl = "0.4.5"
+google-java-format = "2.0.0"
+checkstyle = "14.6.0"
 
 # 前端工具链
-"npm:prettier" = "latest"
-"npm:eslint" = "latest"
-"npm:typescript" = "latest"
-"npm:@vtsls/language-server" = "latest"
-"npm:@vue/language-server" = "latest"
+"npm:prettier" = "3.10.3"
+"npm:eslint" = "10.17.0"
+"npm:typescript" = "7.1.2"
+"npm:@vtsls/language-server" = "0.3.0"
+"npm:@vue/language-server" = "3.4.5"
 
 # Python 入口：uv 管解释器、工具与项目（见 uv python list、uv tool list）
-uv = "latest"
+uv = "0.14.0"
 
 [settings]
 minimum_release_age = "7d"

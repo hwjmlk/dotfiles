@@ -51,6 +51,9 @@ ensure_symlink() {
   if [[ -L "$target" ]]; then
     # 悬空或指向别处的软链：先移除再重建，避免 ln -s 报 File exists 导致 set -e 退出。
     run_step rm -f -- "$target"
+  elif [[ -d "$target" ]]; then
+    print -u2 -r -- "拒绝替换目录：$target（请先手动确认并移走）"
+    return 1
   elif [[ -e "$target" ]]; then
     # 备份名带时间戳：重跑不会覆盖第一次留存的原始配置。
     local backup="$target.pre-repo.$(command date +%Y%m%d_%H%M%S).bak"
@@ -72,10 +75,15 @@ prefetch_runtime() {
   local tmp cfg pid i rc=0
   tmp=$(command mktemp -d "${TMPDIR:-/tmp}/zsh-prefetch.XXXXXX") || return 1
   cfg="$tmp/config"
-  command mkdir -p "$cfg" "$tmp/state"
+  command mkdir -p "$cfg" "$cfg/mise" "$tmp/state"
   command cp -- "$repo_dir/.zshenv" "$repo_dir/.zshrc" "$repo_dir/starship.toml" \
     "$repo_dir/functions.zsh" "$cfg/"
   command cp -r "$repo_dir/lib" "$cfg/"
+  # 复制全局 mise 配置：.zshenv 的 MISE_GLOBAL_CONFIG_FILE 指向 $ZSH_CONF_DIR/mise/config.toml，
+  # 缺了它预热环境会指向不存在的路径，与真实启动不一致。
+  if [[ -f "$repo_dir/mise/config.toml" ]]; then
+    command cp -- "$repo_dir/mise/config.toml" "$cfg/mise/config.toml"
+  fi
   # 不带 local.zsh（本机私设）；starship 配置已复制到临时目录供 STARSHIP_CONFIG 指向。
   command cat >> "$cfg/.zshrc" <<'EOF'
 
@@ -92,8 +100,8 @@ EOF
   # 用 zsh 原生 `{ ... } always { ... }` 统一兜底：任意分支 return 或中断都回收子进程并清理 $tmp，
   # 无需在各提前返回分支手写 rm -rf。注意 zsh 关键字是 `always` 而非 `try`。
   {
-    local timeout_seconds=120 poll_interval_s=0.2
-    integer max_ticks=$(( timeout_seconds * 5 ))
+    local timeout_ms=120000 poll_interval_ms=200
+    integer max_ticks=$(( timeout_ms / poll_interval_ms ))
     if ! command -v script >/dev/null 2>&1; then
       print -u2 -r -- '警告：未找到 script 命令，回退为非 PTY 预热（Turbo 插件可能未在本次预热中加载）。'
       command env ZDOTDIR="$cfg" XDG_CONFIG_HOME="$config_home" XDG_DATA_HOME="$data_home" \
@@ -109,7 +117,7 @@ EOF
       for (( i = 0; i < max_ticks; ++i )); do
         [[ -s "$tmp/done" ]] && break
         if ! kill -0 "$pid" 2>/dev/null; then break; fi
-        command sleep "$poll_interval_s"
+        command sleep $(( poll_interval_ms / 1000.0 ))
       done
       if [[ ! -s "$tmp/done" ]]; then
         print -u2 -r -- '预热超时或交互 shell 提前退出，日志：'
@@ -165,6 +173,7 @@ fi
 
 # ── 安装工具 ──
 run_step mkdir -p "$state_home/zsh"
+run_step chmod 700 "$state_home/zsh"
 # zsh-abbr 禁用持久化用的只读普通空文件（满足 -f 判断并阻断写入，避免 /dev/null 触发外部 mkdir/touch）。
 if [[ ! -f "$state_home/zsh/abbr-empty-user" ]]; then
   run_step touch "$state_home/zsh/abbr-empty-user"
@@ -228,6 +237,6 @@ if ((! DRY_RUN)); then
   }
   print -r -- '[ok] 引导验证：ZDOTDIR 已通过 ~/.zshenv 解析到本仓库'
 
-  (cd "$repo_dir" && mise exec -- shuck check)
+  (cd "$repo_dir" && mise run lint)
   env ZDOTDIR="$repo_dir" zsh "$repo_dir/test/smoke.zsh"
 fi

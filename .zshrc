@@ -36,7 +36,7 @@ ZINIT[COMPINIT_OPTS]="-C"
 ZINIT[ZCOMPDUMP_PATH]="${XDG_CACHE_HOME:-$HOME/.cache}/zinit/zcompdump"
 # polaris 为 zinit 自建二进制前缀，当前未使用；指到缓存目录避免空的 polaris/bin 被插入 PATH 首位。
 ZINIT[ZPFX]="${XDG_CACHE_HOME:-$HOME/.cache}/zinit/zpfx"
-[[ -d "${ZINIT[ZCOMPDUMP_PATH]:h}" ]] || command mkdir -p "${ZINIT[ZCOMPDUMP_PATH]:h}"
+_zsh_ensure_private_dir "${ZINIT[ZCOMPDUMP_PATH]:h}" 2>/dev/null || true
 if [[ -r "${XDG_DATA_HOME:-$HOME/.local/share}/zinit/bin/zinit.zsh" ]]; then
   source "${XDG_DATA_HOME:-$HOME/.local/share}/zinit/bin/zinit.zsh"
 fi
@@ -57,7 +57,23 @@ if (( $+commands[starship] )); then
 fi
 
 # 本机密钥：仅交互 shell 加载（终端内子进程可继承），非交互 zsh 脚本不携带。
-[[ -r "$XDG_CONFIG_HOME/zsh-secrets/secrets.zsh" ]] && source "$XDG_CONFIG_HOME/zsh-secrets/secrets.zsh"
+# 加载前校验权限：group/other 有任何权限位则拒绝加载，避免文件被改宽后静默泄漏。
+_zsh_load_secrets() {
+  local file="$XDG_CONFIG_HOME/zsh-secrets/secrets.zsh" mode=() ok=1
+  [[ -r "$file" ]] || return 0
+  if zmodload -F zsh/stat b:zstat 2>/dev/null &&
+    zstat -A mode +mode -- "$file" 2>/dev/null &&
+    (( mode[1] & 8#077 )); then
+    print -u2 -r -- "警告：$file 权限过宽（应为 600），已跳过加载；请执行 chmod 600"
+    ok=0
+  fi
+  (( ok )) || return 0
+  source "$file"
+  # 哨兵变量：供 smoke 判断「secrets 已加载」而不硬编码任何具体密钥名；不导出，值不含密钥本身。
+  _ZSH_SECRETS_LOADED=1
+}
+_zsh_load_secrets
+unfunction _zsh_load_secrets
 
 _zsh_set_title() { print -Pn -- '\e]2;%~\a' }
 add-zsh-hook precmd _zsh_set_title

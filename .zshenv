@@ -20,19 +20,10 @@ unset _zsh_env_self
 export ZDOTDIR="$ZSH_CONF_DIR"
 export STARSHIP_CONFIG="$ZSH_CONF_DIR/starship.toml"
 
-# ── 编辑器与语言 ──
-export EDITOR="${EDITOR:-nvim}"
-export VISUAL="${VISUAL:-$EDITOR}"
-export SUDO_EDITOR="${SUDO_EDITOR:-$EDITOR}"
+# ── 语言与通用工具 ──
 export BROWSER="${BROWSER:-open}"
 export LANG="${LANG:-en_US.UTF-8}"
 export LESS="${LESS:--F -g -i -M -R -S -w -X -z-4}"
-# moor：-quit-if-one-screen 一屏直出，-no-clear-on-exit 退出不清屏
-export PAGER="${PAGER:-moor}"
-export MANPAGER="${MANPAGER:-moor}"
-export MOOR="${MOOR:--quit-if-one-screen -no-clear-on-exit}"
-# bat 的交互分页也走 moor（bat --paging=never 不受影响）
-export BAT_PAGER="${BAT_PAGER:-moor}"
 
 # ── 工具 XDG 落点 ──
 export NODE_REPL_HISTORY="$XDG_STATE_HOME/node_repl_history"
@@ -45,6 +36,11 @@ export HOMEBREW_NO_AUTO_UPDATE=1
 export HOMEBREW_NO_ASK=1
 export HOMEBREW_NO_ENV_HINTS=1
 export MISE_YES=1
+# 本仓库的全局配置经软链位于 $ZSH_CONF_DIR/mise/config.toml，mise 按规范化路径判定为项目配置，
+# 会忽略其中的 [settings.github] credential_command（「non-global config」警告）。
+# 显式把仓库内的全局配置声明为全局配置源，使 credential_command 生效并消除警告；
+# 仓库路径以 $ZSH_CONF_DIR 为准，不盲信外部传入的 ZDOTDIR。仅当未显式设置时才设，尊重外部覆盖。
+export MISE_GLOBAL_CONFIG_FILE="${MISE_GLOBAL_CONFIG_FILE:-$ZSH_CONF_DIR/mise/config.toml}"
 
 # ── PATH ──
 # 定义成函数以便 .zshrc 在插件改动 PATH 后重放。规则（保序清洗）：
@@ -55,7 +51,7 @@ export MISE_YES=1
 # 不能被降级到 /opt/homebrew/bin 之后。
 _zsh_path_reset() {
   emulate -L zsh
-  local -a seed keep
+  local -a seed keep=()
   local p
   seed=(
     "$HOME/.local/bin"
@@ -68,16 +64,13 @@ _zsh_path_reset() {
     /usr/sbin
     /sbin
   )
-  if (( ${#path} == 0 )); then
-    keep=("${seed[@]}")
-  else
-    for p in "${path[@]}"; do
-      [[ "$p" == /* && -d "$p" && "$p" != */polaris/* ]] && keep+=("$p")
-    done
-    for p in "${seed[@]}"; do
-      (( ${keep[(Ie)$p]} )) || keep+=("$p")
-    done
-  fi
+  for p in "${path[@]}"; do
+    [[ "$p" == /* && -d "$p" && "$p" != */polaris/* ]] && keep+=("$p")
+  done
+  for p in "${seed[@]}"; do
+    [[ -d "$p" ]] || continue
+    (( ${keep[(Ie)$p]} )) || keep+=("$p")
+  done
   typeset -gU path
   path=("${keep[@]}")
 }
@@ -93,4 +86,30 @@ fpath=(/opt/homebrew/share/zsh/site-functions $fpath)
 # 用 if 而非 `[[ -r ]] && source`：local.zsh 不存在时整条 && 返回 1，会在 `set -e` 的调用方触发退出。
 if [[ -r "$ZSH_CONF_DIR/local.zsh" ]]; then
   source "$ZSH_CONF_DIR/local.zsh"
+fi
+
+# ── 编辑器与分页器（PATH/local.zsh 确定后再按可用性回退）──
+if [[ -z ${EDITOR:-} ]]; then
+  if (( $+commands[nvim] )); then
+    export EDITOR=nvim
+  elif (( $+commands[vim] )); then
+    export EDITOR=vim
+  else
+    export EDITOR=vi
+  fi
+fi
+export VISUAL="${VISUAL:-$EDITOR}"
+export SUDO_EDITOR="${SUDO_EDITOR:-$EDITOR}"
+if [[ -z ${PAGER:-} ]]; then
+  if (( $+commands[moor] )); then
+    export PAGER=moor
+  else
+    export PAGER=less
+  fi
+fi
+export MANPAGER="${MANPAGER:-$PAGER}"
+export BAT_PAGER="${BAT_PAGER:-$PAGER}"
+# moor：-quit-if-one-screen 一屏直出，-no-clear-on-exit 退出不清屏
+if [[ -z ${MOOR:-} ]] && (( $+commands[moor] )); then
+  export MOOR='-quit-if-one-screen -no-clear-on-exit'
 fi

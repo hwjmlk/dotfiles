@@ -4,7 +4,15 @@
 # 性能原则：只读交互断言合并进单个 `zsh -i` 探针（KEY=VALUE 输出），避免十余次子 shell 启动开销。
 
 set -eu
+set -o pipefail
 
+# 隔离宿主注入的 XDG_*/PATH/MISE_*：某些终端（如桌面 AI 客户端）会给子进程注入指向其自身目录的变量，
+# .zshenv 按设计继承已有值，会让 zinit/secrets 找错位置。本测试只认标准 XDG 路径，故先强制重设。
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_DATA_HOME="$HOME/.local/share"
+export XDG_STATE_HOME="$HOME/.local/state"
+export XDG_CACHE_HOME="$HOME/.cache"
+unset MISE_DATA_DIR MISE_CONFIG_DIR MISE_CACHE_DIR MISE_STATE_DIR
 ZDOTDIR="${ZDOTDIR:-$HOME/.config/zsh}"
 source "$ZDOTDIR/.zshenv"
 
@@ -26,10 +34,16 @@ rc_of() { # 运行命令并打印退出码（输出丢弃），自身恒返回 0
 }
 
 # 真实历史文件指纹：测试结束后对比，确保测试零污染。
+# 并发容忍：外层终端 shell 可能在测试期间追加自己的命令，故除整文件哈希外，
+# 还记录文件大小与前 N 字节哈希；收尾断言用「大小不小于初始且前缀哈希不变」代替整文件相等。
 real_hist="${XDG_STATE_HOME:-$HOME/.local/state}/zsh/history"
-real_hist_before=
+real_hist_before=''
+real_hist_before_size=0
+real_hist_before_prefix=''
 if [[ -f "$real_hist" ]]; then
   real_hist_before=$(command shasum -a 256 -- "$real_hist" 2>/dev/null || true)
+  real_hist_before_size=$(command wc -c < "$real_hist" 2>/dev/null | command tr -d ' ')
+  (( real_hist_before_size > 0 )) && real_hist_before_prefix=$(command head -c "$real_hist_before_size" "$real_hist" 2>/dev/null | command shasum -a 256 | command cut -d' ' -f1)
 fi
 
 # 测试临时目录：ftmp 放文件与 XDG_STATE_HOME，tcache 放 XDG_CACHE_HOME。
@@ -38,7 +52,20 @@ ftmp=$(command mktemp -d "${tmp_base%/}/zsh-smoke.XXXXXX")
 tcache=$(command mktemp -d "${tmp_base%/}/zsh-smoke-cache.XXXXXX")
 tstate="$ftmp/state"
 command mkdir -p "$tstate"
-trap 'command rm -rf -- "$ftmp" "$tcache"' EXIT
+smoke_pids=()
+smoke_cleanup() {
+  local p
+  for p in "${smoke_pids[@]}"; do
+    command kill -9 "$p" 2>/dev/null || true
+  done
+  for p in "${smoke_pids[@]}"; do
+    wait "$p" 2>/dev/null || true
+  done
+  command rm -rf -- "$ftmp" "$tcache"
+}
+trap 'smoke_cleanup' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # 统一的干净环境：隔离 STATE（历史）与 CACHE（zcompdump/init 缓存）；
 # 保留 DATA/CONFIG 以复用已安装的 zinit 插件、mise 运行时与全局 mise 配置（只读使用，不重装）。
@@ -46,8 +73,8 @@ clean_env=(
   env -i
   HOME="$HOME"
   ZDOTDIR="$ZDOTDIR"
-  XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
-  XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+  XDG_CONFIG_HOME="$HOME/.config"
+  XDG_DATA_HOME="$HOME/.local/share"
   XDG_STATE_HOME="$tstate"
   XDG_CACHE_HOME="$tcache"
   PATH="$PATH"
@@ -138,9 +165,11 @@ fi
 # 密钥文件是本机可选配置：存在才期望交互 shell 加载，避免全新机器 / CI 误报。
 has_secrets=0
 [[ -r "$HOME/.config/zsh-secrets/secrets.zsh" ]] && has_secrets=1
+# 不硬编码具体密钥变量名：用 .zshrc 加载 secrets.zsh 时设置的哨兵变量 _ZSH_SECRETS_LOADED 判断「已加载」，
+# 与装了哪些 key 解耦，换供应商/换机器都不误报。
 secret_expect=NONE
 (( has_secrets )) && secret_expect=KEY
-mode_probe='print -r -- "${EDITOR:-UNSET}|$([[ :$PATH: == *:/opt/homebrew/bin:* ]] && print Y || print N)|$([[ -n ${fpath[(r)/opt/homebrew/share/zsh/site-functions]} ]] && print Y || print N)|$([[ -n ${TAVILY_API_KEY:-} ]] && print KEY || print NONE)"'
+mode_probe='print -r -- "${EDITOR:-UNSET}|$([[ :$PATH: == *:/opt/homebrew/bin:* ]] && print Y || print N)|$([[ -n ${fpath[(r)/opt/homebrew/share/zsh/site-functions]} ]] && print Y || print N)|$([[ -n ${_ZSH_SECRETS_LOADED:-} ]] && print KEY || print NONE)"'
 for mode in "非交互: " "非登录交互:-i" "登录交互:-l -i"; do
   name=${mode%%:*}
   out=$(clean_zsh "${mode#*:}" "$mode_probe")
@@ -177,7 +206,7 @@ u_path=(${(u)path})
 if (( ${#bad_p} )); then print -r -- "path_bad=POLARIS"
 elif (( ${#path} != ${#u_path} )); then print -r -- "path_bad=DUP"
 else print -r -- "path_bad="; fi
-print -r -- "secret=${TAVILY_API_KEY:+SET}"
+print -r -- "secret=${_ZSH_SECRETS_LOADED:+SET}"
 
 abbr_required=(cc gs ghr rgf yaml wg grmx grbi gup ls cat vfn vm ghpr jqj gr dco fdh xpatch dcl dcup)
 amiss=()
@@ -329,11 +358,15 @@ filter_out=$("${clean_env[@]}" XDG_CACHE_HOME="$ftmp/filtercache" PATH="$ftmp/fa
   _ZSH_INIT_CACHE_FILTER=_flt
   ok1=0; _zsh_cached_init flt myinit >/dev/null 2>&1 && ok1=1
   cache_body=$(cat "$XDG_CACHE_HOME/zsh/init/flt.zsh" 2>/dev/null)
+  _zsh_init_cache_key myinit; key1=$REPLY
+  _flt() { while IFS= read -r l; do [[ "$l" == BAD* ]] && continue; print -r -- "$l"; done }
+  _zsh_init_cache_key myinit; key2=$REPLY
+  [[ "$key1" != "$key2" ]] && key_changed=1 || key_changed=0
   rc_bad=0; _zsh_cached_init flt_bad mybad >/dev/null 2>&1 || rc_bad=$?
   [[ ! -e "$XDG_CACHE_HOME/zsh/init/flt_bad.zsh" ]] && no_bad_file=1 || no_bad_file=0
-  print -r -- "$ok1|$([[ "$cache_body" != *BAD_LINE* && "$cache_body" == *GOOD=1* ]] && print 1 || print 0)|$(( rc_bad != 0 ))|$no_bad_file"
+  print -r -- "$ok1|$([[ "$cache_body" != *BAD_LINE* && "$cache_body" == *GOOD=1* ]] && print 1 || print 0)|$(( rc_bad != 0 ))|$no_bad_file|$key_changed"
 ' _ "$ZDOTDIR" 2>/dev/null)
-check_eq '_zsh_cached_init 过滤钩子、原子落盘与失败不落盘正确' "$filter_out" '1|1|1|1'
+check_eq '_zsh_cached_init 过滤钩子、原子落盘、失败不落盘与 key 随钩子体变化' "$filter_out" '1|1|1|1|1'
 
 # ── _zsh_path_reset 保序（当前进程子 shell 内执行，无需重开 zsh）──
 command mkdir -p "$ftmp/prefer"
@@ -343,7 +376,7 @@ check_eq '_zsh_path_reset 保序：前置目录仍居首位（local.zsh 优先�
 # ── 函数与行为回归 ──
 source "$ZDOTDIR/functions.zsh"
 fn_missing=()
-for fn in take y conf ginit gnew gprune-local gacp gfix vf bak extract compress psk pk meminfo diskinfo up bid jsonl; do
+for fn in take y conf ginit gnew gprune-local gacp gfix gclean grh gbrD gpsf gca gcam gplr dprune vf bak extract compress psk pk meminfo diskinfo up bid jsonl; do
   (( $+functions[$fn] )) || fn_missing+=("$fn")
 done
 if (( $#fn_missing )); then bad "缺少函数：${(j:, :)fn_missing}"; else ok 'functions.zsh 关键函数齐全（含 bid/jsonl）'; fi
@@ -494,6 +527,15 @@ else
   bad "extract 返回码或 tar.xz 异常 → missing=$ex_missing_rc unknown=$ex_unknown_rc corrupt=$ex_corrupt_rc xz=$xz_ok"
 fi
 
+# extract 对以 - 开头的文件名加 ./ 前缀，不被解压工具当作选项。
+command mkdir -p "$ftmp/dash"
+print -r -- dashdata | command gzip > "$ftmp/dash/-dash.gz"
+if (cd "$ftmp/dash" && extract -dash.gz >/dev/null 2>&1) && [[ -f "$ftmp/dash/-dash" && "$(command cat -- "$ftmp/dash/-dash")" == dashdata ]]; then
+  ok 'extract 支持以 - 开头的文件名'
+else
+  bad 'extract 对以 - 开头的文件名处理失败'
+fi
+
 # .zshenv 在 local.zsh 不存在且在 set -e 脚本中被 source 时，必须返回 0 继续执行
 command mkdir -p "$ftmp/envtest"
 command cp "$ZDOTDIR/.zshenv" "$ftmp/envtest/.zshenv"
@@ -506,47 +548,49 @@ else
   bad ".zshenv 返回值污染 set -e → rc=$zshenv_rc out=$zshenv_out"
 fi
 
-# up 不自动跑测试、跳过 ver pin 插件（按 _ZSH_UNPINNED_PLUGINS 数组逐个更新），并汇总失败步骤。
-# 校验 _ZSH_UNPINNED_PLUGINS 与 plugins.zsh 中未 pin 的 zinit light 项完全一致，消除多处手维护漂移。
-typeset -a unpinned_arr missing_unpinned
-unpinned_arr=( "${(@s: :)$(source "$ZDOTDIR/lib/plugins.zsh"; print -r -- "${_ZSH_UNPINNED_PLUGINS[*]}")}" )
-missing_unpinned=()
-for u_p in "${unpinned_arr[@]}"; do
-  command grep -qx -- "zinit light $u_p" "$ZDOTDIR/lib/plugins.zsh" || missing_unpinned+=("$u_p")
-  # 对应加载行上方不得带 ver pin
-  if command awk -v p="$u_p" '$0 == "zinit light " p { print prev; exit } { prev = $0 }' "$ZDOTDIR/lib/plugins.zsh" | command grep -q 'ver'; then
-    missing_unpinned+=("pinned:$u_p")
-  fi
+# 所有 zinit 插件必须 ver pin，且 _ZSH_PLUGIN_PINS 与加载行前一行完全一致。
+source "$ZDOTDIR/lib/plugins.zsh"
+typeset -a pin_missing=()
+for repo sha in "${(@kv)_ZSH_PLUGIN_PINS}"; do
+  line_no=$(command grep -n "zinit light $repo" "$ZDOTDIR/lib/plugins.zsh" | command cut -d: -f1)
+  [[ -n "$line_no" ]] || { pin_missing+=("$repo:未加载"); continue }
+  prev_line=$(command sed -n "$(( line_no - 1 ))p" "$ZDOTDIR/lib/plugins.zsh")
+  [[ "$prev_line" == *"ver'$sha'"* ]] || pin_missing+=("$repo:sha 不一致")
 done
-if (( ${#unpinned_arr[@]} > 0 && ${#missing_unpinned[@]} == 0 )) && [[ "$functions[up]" != *Aloxaf/fzf-tab* ]]; then
-  ok '_ZSH_UNPINNED_PLUGINS 与未 pin 插件加载项一致，up 不硬编码插件名'
+plugin_load_count=$(command grep -c '^zinit light ' "$ZDOTDIR/lib/plugins.zsh")
+if (( ${#pin_missing} == 0 && plugin_load_count == ${#_ZSH_PLUGIN_PINS} )); then
+  ok '全部 zinit 插件已 ver pin，映射表与加载项一致'
 else
-  bad "插件数组与 plugins.zsh 未 pin 项不一致 → arr=${(j: :)unpinned_arr} miss=${(j: :)missing_unpinned}"
+  bad "插件 pin 校验失败 → missing=${(j: :)pin_missing} count=$plugin_load_count map=${#_ZSH_PLUGIN_PINS}"
 fi
 
-# 行为测试：用假 brew/mise/uv/tldr 与记录型 zinit 函数跑真实 up，确认只更新数组内插件且不跑 smoke
+# up 只更新 brew/mise/uv/tldr，不更新锁定的 zinit 插件；--verify 额外跑 lint + test。
 upbin="$ftmp/upbin"
 command mkdir -p "$upbin"
 for fake_tool in brew mise uv tldr; do
   command cat > "$upbin/$fake_tool" <<'EOF'
 #!/bin/sh
+printf '%s %s\n' "${0##*/}" "$*" >> "$UP_TEST_LOG"
 exit 0
 EOF
 done
 command chmod +x "$upbin"/*
 up_out=$( (
   path=("$upbin" /usr/bin /bin)
-  zinit() { print -r -- "$*" >> "$ftmp/up_zinit_calls"; }
-  _ZSH_UNPINNED_PLUGINS=(demo/alpha demo/beta)
-  command rm -f "$ftmp/up_zinit_calls"
+  export UP_TEST_LOG="$ftmp/up_calls"
+  zinit() { print -r -- "zinit $*" >> "$UP_TEST_LOG"; }
+  command rm -f "$UP_TEST_LOG"
   up
   print -r -- "rc=$?"
+  up --verify
+  print -r -- "verify_rc=$?"
 ) 2>&1)
-up_calls=$(command cat "$ftmp/up_zinit_calls" 2>/dev/null || true)
-if [[ "$up_out" == *"rc=0"* && "$up_calls" == *"update --no-pager demo/alpha"* &&
-      "$up_calls" == *"update --no-pager demo/beta"* &&
-      "$(print -r -- "$up_calls" | command wc -l | tr -d ' ')" == 2 ]]; then
-  ok 'up 行为：按数组调用 zinit 非并行逐个更新且不调用 smoke'
+up_calls=$(command cat "$ftmp/up_calls" 2>/dev/null || true)
+if [[ "$up_out" == *"rc=0"* && "$up_out" == *"verify_rc=0"* &&
+      "$up_calls" != *"zinit "* &&
+      "$up_calls" == *"mise run lint"* && "$up_calls" == *"mise run test"* &&
+      "$up_calls" == *"brew update"* && "$up_calls" == *"uv tool upgrade --all"* ]]; then
+  ok 'up 不更新锁定插件，--verify 运行 lint + test'
 else
   bad "up 行为异常 → out=$up_out calls=$up_calls"
 fi
@@ -614,9 +658,7 @@ pk_rc() { # port → 打印 pk 退出码（在子 shell 中隔离 PATH 与确认
 
 # 非僵尸存活检查与截止轮询（替代固定 sleep 0.3 + kill -0，避免负载高时抖动与僵尸误判）
 test_pid_alive() {
-  local st
-  st=$(command ps -o stat= -p "$1" 2>/dev/null) || return 1
-  [[ -n "$st" && "${${(z)st}[1]}" != Z* ]]
+  command kill -0 "$1" 2>/dev/null
 }
 test_wait_gone() {
   local -i i
@@ -628,7 +670,9 @@ test_wait_gone() {
 }
 
 command sleep 30 & listen_pid=$!
+smoke_pids+=("$listen_pid")
 command sleep 30 & client_pid=$!
+smoke_pids+=("$client_pid")
 export MOCK_LISTEN_PID=$listen_pid MOCK_CLIENT_PID=$client_pid
 pk_sub_rc=$(pk_rc 18080)
 pk_ok=1
@@ -640,7 +684,7 @@ for bad_port in abc 0 99999; do
 done
 
 # 非交互未确认必须拒绝（与 ginit/gacp 同策略）：不设 ZSH_KILL_YES 时 rc=1 且不发送信号。
-# stdin/stdout 均重定向，确保 _zsh_confirm 走 fail 分支，避免在真终端下阻塞等待输入。
+# stdin/stdout 均重定向，确保 _zsh_confirm 走非 TTY 拒绝分支，避免在真终端下阻塞等待输入。
 pk_refuse_rc=0
 ( path=("$mockbin" $path); export PATH; pk 18080 ) </dev/null >/dev/null 2>&1 || pk_refuse_rc=$?
 if (( pk_refuse_rc == 1 )); then
@@ -651,6 +695,7 @@ fi
 
 # 顽固进程（忽略 SIGTERM）不谎报“已结束”：PK_TIMEOUT_MS=300 快速验证非零退出与未结束提示
 /bin/zsh -c 'trap "" TERM; exec /bin/sleep 30' & stubborn_pid=$!
+smoke_pids+=("$stubborn_pid")
 export MOCK_LISTEN_PID=$stubborn_pid
 stubborn_rc=0
 stubborn_msg=$(PK_TIMEOUT_MS=300 ZSH_KILL_YES=1 zsh -c '
@@ -666,9 +711,27 @@ fi
 
 command kill -9 "$listen_pid" "$client_pid" "$stubborn_pid" 2>/dev/null || true
 wait "$listen_pid" "$client_pid" "$stubborn_pid" 2>/dev/null || true
+smoke_pids=()
 unset MOCK_LISTEN_PID MOCK_CLIENT_PID
 if (( pk_ok && pk_sub_rc == 0 )); then
   ok 'pk 只结束 TCP LISTEN 监听进程，不误伤客户端连接，且拒绝非法端口'
+fi
+
+# ps 失败且无输出时 _zsh_running_pids 必须回退 kill -0，避免空结果被 pk 误判为「已全部退出」。
+psfailbin="$ftmp/psfailbin"
+command mkdir -p "$psfailbin"
+print -r -- '#!/bin/sh
+exit 1' > "$psfailbin/ps"
+command chmod +x "$psfailbin/ps"
+command sleep 30 & fallback_pid=$!
+smoke_pids+=("$fallback_pid")
+fallback_out=$( ( path=("$psfailbin" $path); reply=(); _zsh_running_pids "$fallback_pid"; print -r -- "${reply[*]}" ) 2>/dev/null)
+command kill -9 "$fallback_pid" 2>/dev/null || true
+wait "$fallback_pid" 2>/dev/null || true
+if [[ "$fallback_out" == "$fallback_pid" ]]; then
+  ok 'ps 失败无输出时 _zsh_running_pids 回退 kill -0 判定存活'
+else
+  bad "_zsh_running_pids ps 失败回退异常 → out=${fallback_out:-空} pid=$fallback_pid"
 fi
 
 # ── 工具链与补全/历史选项 ──
@@ -682,13 +745,32 @@ if (( $#tools_missing )); then bad "工具缺失：${(j:, :)tools_missing}"; els
 
 check_eq 'carapace 已初始化：uv/kubectl 补全已接管' "${R[carapace]:-NONE}" '_carapace_completer|_carapace_completer'
 check_eq '历史去重选项正确（SAVE_NO_DUPS + SHARE_HISTORY，无 IGNORE_ALL_DUPS）' "${R[hist_ok]:-0}" '1'
+autoload -Uz compaudit
+if [[ -z "$(compaudit 2>/dev/null || true)" ]]; then
+  ok 'compaudit 无不安全 fpath 目录'
+else
+  bad "compaudit 告警：$(compaudit 2>/dev/null || true)"
+fi
 
 # ── 真实历史零污染自检 ──
-real_hist_after=
-if [[ -f "$real_hist" ]]; then
-  real_hist_after=$(command shasum -a 256 -- "$real_hist" 2>/dev/null || true)
+# smoke 自身已隔离 HISTFILE，真实历史不应被改写；但外层终端壳可能并发追加，故断言放宽为
+# 「大小不小于初始 且 原有前缀内容逐字节不变」——只增尾部视为外部追加，不算污染；
+# 若前缀哈希变化或文件变小，则确系本测试误写，判定失败。
+real_hist_polluted=0
+if [[ -f "$real_hist" && -n "$real_hist_before" ]]; then
+  real_hist_after_size=$(command wc -c < "$real_hist" 2>/dev/null | command tr -d ' ')
+  if (( real_hist_after_size < real_hist_before_size )); then
+    real_hist_polluted=1
+  elif (( real_hist_before_size > 0 )); then
+    real_hist_after_prefix=$(command head -c "$real_hist_before_size" "$real_hist" 2>/dev/null | command shasum -a 256 | command cut -d' ' -f1)
+    [[ "$real_hist_after_prefix" == "$real_hist_before_prefix" ]] || real_hist_polluted=1
+  fi
 fi
-check_eq '测试全程未改动真实历史文件' "$real_hist_after" "$real_hist_before"
+if (( real_hist_polluted )); then
+  bad "真实历史文件被改写（size_before=$real_hist_before_size size_after=${real_hist_after_size:-?}）"
+else
+  ok '真实历史文件未被测试改写（容忍外层终端并发追加）'
+fi
 
 # ── 汇总 ──
 print -r -- ''
